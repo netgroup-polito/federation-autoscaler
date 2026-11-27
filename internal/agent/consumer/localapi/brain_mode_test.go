@@ -37,10 +37,13 @@ import (
 
 func pricedOffer(provider, cpuPrice string) catalog.Offer {
 	return catalog.Offer{
-		SchemaVersion: 1,
-		ProviderID:    provider,
-		LiqoClusterID: "liqo-" + provider,
-		SiteID:        "default",
+		SchemaVersion:   1,
+		ProviderID:      provider,
+		LiqoClusterID:   "liqo-" + provider,
+		SiteID:          "default",
+		BookingEndpoint: "https://" + provider + ".example:8443",
+		Provider:        provider,
+		ServiceType:     catalog.ServiceTypeLiqoVirtualNode,
 		Available: corev1.ResourceList{
 			corev1.ResourceCPU:    resource.MustParse("6"),
 			corev1.ResourceMemory: resource.MustParse("12Gi"),
@@ -49,6 +52,8 @@ func pricedOffer(provider, cpuPrice string) catalog.Offer {
 			corev1.ResourceCPU:    resource.MustParse(cpuPrice),
 			corev1.ResourceMemory: resource.MustParse("0.001"),
 		},
+		Currency:      "EUR",
+		BillingPeriod: catalog.BillingPeriodHour,
 	}
 }
 
