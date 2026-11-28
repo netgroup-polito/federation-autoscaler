@@ -116,6 +116,8 @@ func main() {
 		brainMode             string
 		catalogAddr           string
 		bookingEndpoints      string
+		providerName          string
+		regionID              string
 	)
 
 	flag.StringVar(&role, "role", "",
@@ -239,6 +241,12 @@ func main() {
 			"provider offers from it (read-only); required with --brain=local, "+
 			"ignored otherwise. Provider role: the agent writes its own offer to "+
 			"it after every accepted advertisement; empty means no offer is written.")
+	flag.StringVar(&providerName, "provider-name", "",
+		"Provider role only: the provider's name (the company), written in its "+
+			"catalog offer. Required with --catalog-addr.")
+	flag.StringVar(&regionID, "region-id", "default",
+		"Provider role only: the region this provider offers capacity in, written "+
+			"as the site ID of its catalog offer. Keep it the same across restarts.")
 
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
@@ -248,6 +256,10 @@ func main() {
 
 	if err := validateFlags(role, clusterID, liqoClusterID, brokerURL,
 		clientCertPath, clientKeyPath, brokerCAPath); err != nil {
+		setupLog.Error(err, "invalid configuration")
+		os.Exit(1)
+	}
+	if err := validateProviderFlags(role, catalogAddr, providerName); err != nil {
 		setupLog.Error(err, "invalid configuration")
 		os.Exit(1)
 	}
@@ -440,6 +452,9 @@ func main() {
 			Logger:                ctrl.Log.WithName("provider"),
 			Probe:                 probe,
 			Catalog:               catalogWriter(catalogAddr),
+			ProviderName:          providerName,
+			RegionID:              regionID,
+			BookingEndpoint:       brokerURL,
 			AI:                    providerAI(ollamaURL, ollamaModel, llmAPI, ollamaTimeout),
 		}); err != nil {
 			setupLog.Error(err, "failed to bootstrap provider role")
@@ -481,6 +496,16 @@ func validateFlags(role, clusterID, liqoClusterID, brokerURL,
 	}
 	if clientCertPath == "" || clientKeyPath == "" || brokerCAPath == "" {
 		return fmt.Errorf("--client-cert, --client-key and --broker-ca are all required (mTLS is mandatory)")
+	}
+	return nil
+}
+
+// validateProviderFlags checks the provider-only flags. A provider that
+// writes its offer to the catalog must name itself: the catalog rejects an
+// offer without a provider name, and the agent would only log the failure.
+func validateProviderFlags(role, catalogAddr, providerName string) error {
+	if role == roleProvider && catalogAddr != "" && strings.TrimSpace(providerName) == "" {
+		return fmt.Errorf("--provider-name is required with --catalog-addr")
 	}
 	return nil
 }
