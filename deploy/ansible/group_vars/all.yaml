@@ -140,6 +140,12 @@ fa_broker_url: "https://{{ broker_address }}:{{ broker_node_port }}"
 #   fa_booking_endpoints: "provider-3=https://<provider-3 IP>:30443"
 fa_booking_endpoints: ""
 
+# Per consumer host (M3): the network node this consumer is attached to (e.g.
+# its access node), sent with every booking. A region orchestrator with a
+# latency table (fa_region_latency_table) reads the latency to each site from
+# it. Empty: not sent.
+fa_network_node: ""
+
 # -----------------------------------------------------------------------------
 # Region orchestrator (M3, optional)
 # -----------------------------------------------------------------------------
@@ -165,6 +171,13 @@ fa_edge_sites: {}
 # limit only goes to a site with coordinates within it, e.g.
 #   fa_edge_site_coordinates: { s1: "44.39,7.55" }
 fa_edge_site_coordinates: {}
+
+# Per provider host: a JSON file on the control host with the region's latency
+# table, {"<network node>": {"<site>": one-way ms}}, loaded into the ConfigMap
+# region-latency. A booking naming its consumer's network node
+# (fa_network_node) gets the latency to each site from it. Empty: latency from
+# coordinates only.
+fa_region_latency_table: ""
 
 # Per provider host: the local AI behind the provider console's offer panel
 # (an offer written in plain words becomes the provider's settings), e.g. the

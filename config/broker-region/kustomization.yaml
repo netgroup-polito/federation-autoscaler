@@ -15,6 +15,11 @@
 # fa_edge_sites). Use neutral site IDs (e.g. "s1"): the consumer's virtual node
 # carries the selector, so its value is visible to the consumer's cluster.
 #
+# Latency table (optional): ConfigMap region-latency, key table.json, as
+# {"<network node>": {"<site>": one-way ms}} (Ansible: fa_region_latency_table).
+# A booking naming its consumerNetworkNode gets the latency to each site from
+# it (twice the one-way delay); without the ConfigMap, from coordinates only.
+#
 # Duration: a booking lasts its own durationSeconds; without one it is
 # permanent here (--reservation-timeout=0, appended after the base's 24h; the
 # last value wins).
@@ -61,3 +66,23 @@ patches:
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --reservation-timeout=0
+- target:
+    kind: Deployment
+    name: broker
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --latency-table=/etc/federation-autoscaler/latency/table.json
+    - op: add
+      path: /spec/template/spec/containers/0/volumeMounts/-
+      value:
+        name: latency-table
+        mountPath: /etc/federation-autoscaler/latency
+        readOnly: true
+    - op: add
+      path: /spec/template/spec/volumes/-
+      value:
+        name: latency-table
+        configMap:
+          name: region-latency
+          optional: true

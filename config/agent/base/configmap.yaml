@@ -61,3 +61,7 @@ data:
   # orchestrator). Empty: every booking goes to brokerUrl. Offers will carry
   # this address themselves (bookingEndpoint); this is the manual override.
   bookingEndpoints: ""
+  # Consumer only (M3): the network node this consumer is attached to (e.g. its
+  # access node), sent with every booking. A region orchestrator with a
+  # latency table reads the latency to each site from it. Empty: not sent.
+  networkNode: ""

@@ -137,6 +137,10 @@ type Options struct {
 	// func: no location is sent.
 	ConsumerLocation func() *ollama.Location
 
+	// NetworkNode is the network node this consumer is attached to, added to
+	// every booking (consumerNetworkNode). Empty: not sent.
+	NetworkNode string
+
 	// AIJob is what the AI does for a plain-language request: ollama.JobRank
 	// (the default when empty: the model ranks the providers) or
 	// ollama.JobFields (the model only turns the text into fields and the
@@ -173,6 +177,7 @@ type Server struct {
 	lastSel  *brokerapi.ConsumerChoiceReport
 	ollama   *ollama.Client
 	location func() *ollama.Location
+	netNode  string
 	aiJob    string
 
 	brain *brain.Brain // nil in central mode
@@ -209,6 +214,7 @@ func New(opts Options) (*Server, error) {
 		shutdown: shutdown,
 		ollama:   opts.OllamaClient,
 		location: opts.ConsumerLocation,
+		netNode:  opts.NetworkNode,
 		aiJob:    opts.AIJob,
 		brain:    opts.Brain,
 	}
@@ -841,6 +847,11 @@ func (s *Server) handleReservationCreate(w http.ResponseWriter, r *http.Request)
 		if loc := s.location(); loc != nil {
 			req.ConsumerLocation = &brokerapi.Coordinates{Latitude: loc.Latitude, Longitude: loc.Longitude}
 		}
+	}
+	// So is the network node, with or without a limit: a region orchestrator
+	// records the latency to the site it picks.
+	if req.ConsumerNetworkNode == "" {
+		req.ConsumerNetworkNode = s.netNode
 	}
 
 	resp, err := s.client.PostReservation(r.Context(), reservationID, &req)

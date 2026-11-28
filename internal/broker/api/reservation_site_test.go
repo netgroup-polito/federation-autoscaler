@@ -171,4 +171,30 @@ var _ = Describe("Edge-site placement", Ordered, func() {
 		Expect(resp.Status).To(Equal(http.StatusCreated), resp.Describe())
 		Expect(siteOf("site-7")).To(Equal("cuneo"))
 	})
+
+	It("reads the latency from the table for the consumer's network node and records it", func() {
+		// One cpu left on each site. From node f1: 0.1 ms one way to Cuneo,
+		// 1 ms to Asti; a 0.5 ms limit (round trip) leaves only Cuneo.
+		testServer.sites.Latency = sites.Table{"f1": {"cuneo": 0.1, "asti": 1}} // dropped with the picker in AfterAll
+		resp := reserve("site-8", ReservationRequest{
+			ProviderClusterID: siteProvider, Resources: rl("1", "1Gi"),
+			MaxLatencyMs: 0.5, ConsumerNetworkNode: "f1",
+		})
+		Expect(resp.Status).To(Equal(http.StatusCreated), resp.Describe())
+		Expect(string(resp.Body)).NotTo(ContainSubstring("cuneo"))
+		Expect(string(resp.Body)).NotTo(ContainSubstring("siteLatency"))
+		resv := &brokerv1alpha1.Reservation{}
+		Expect(k8sClient.Get(suiteCtx, types.NamespacedName{Name: "site-8", Namespace: testNamespace}, resv)).To(Succeed())
+		Expect(resv.Spec.Site).To(Equal("cuneo"))
+		Expect(resv.Spec.SiteLatencyMs).To(BeNumerically("~", 0.2, 1e-9))
+		Expect(resv.Spec.SiteLatencySource).To(Equal(sites.LatencyFromTable))
+
+		// Asti is 2 ms away: refused for the latency, not the room.
+		resp = reserve("site-9", ReservationRequest{
+			ProviderClusterID: siteProvider, Resources: rl("1", "1Gi"),
+			MaxLatencyMs: 0.5, ConsumerNetworkNode: "f1",
+		})
+		Expect(resp.Status).To(Equal(http.StatusConflict), resp.Describe())
+		Expect(string(resp.Body)).To(ContainSubstring(string(ErrCodeLatencyLimitNotMet)))
+	})
 })

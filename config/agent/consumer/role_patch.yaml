@@ -122,3 +122,18 @@
 - op: add
   path: /spec/template/spec/containers/0/args/-
   value: --booking-endpoints=$(BOOKING_ENDPOINTS)
+# The network node this consumer is attached to (M3), sent with every booking,
+# from agent-config networkNode. A region orchestrator with a latency table
+# reads the latency to each site from it.
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value:
+    name: NETWORK_NODE
+    valueFrom:
+      configMapKeyRef:
+        name: agent-config
+        key: networkNode
+        optional: true
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --network-node=$(NETWORK_NODE)

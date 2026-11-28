@@ -482,16 +482,24 @@ type ReservationRequest struct {
 	// provider's type is used) and NodeGroupID must be empty.
 	Resources corev1.ResourceList `json:"resources,omitempty"`
 
-	// MaxLatencyMs, when > 0, is a hard limit on the estimated round-trip
-	// latency between the consumer and the edge site that serves the booking.
-	// Checked by a region orchestrator (edge sites on), from ConsumerLocation
-	// and each site's coordinates; refused with LatencyLimitNotMet when no site
-	// is close enough. Requires ConsumerLocation. Ignored by the central broker,
-	// whose placement already handles latency.
+	// MaxLatencyMs, when > 0, is a hard limit on the round-trip latency
+	// between the consumer and the edge site that serves the booking. Checked
+	// by a region orchestrator (edge sites on), from its latency table and
+	// ConsumerNetworkNode, else from ConsumerLocation and each site's
+	// coordinates; refused with LatencyLimitNotMet when no site is close
+	// enough. Requires ConsumerNetworkNode or ConsumerLocation. Ignored by the
+	// central broker, whose placement already handles latency.
 	MaxLatencyMs float64 `json:"maxLatencyMs,omitempty"`
 
-	// ConsumerLocation is where the consumer is. Required with MaxLatencyMs.
+	// ConsumerLocation is where the consumer is. MaxLatencyMs needs it or
+	// ConsumerNetworkNode.
 	ConsumerLocation *Coordinates `json:"consumerLocation,omitempty"`
+
+	// ConsumerNetworkNode is the network node the consumer is attached to
+	// (e.g. its access node). A region orchestrator with a latency table
+	// (--latency-table) reads the latency to each site from it, and falls back
+	// to ConsumerLocation when the node is not in the table.
+	ConsumerNetworkNode string `json:"consumerNetworkNode,omitempty"`
 
 	// DurationSeconds, when > 0, is how long the booking is kept: it expires
 	// that long after creation (the answer's expiresAt). 0: the Broker's

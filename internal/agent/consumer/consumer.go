@@ -107,6 +107,12 @@ type Options struct {
 	// Empty ⇒ the consumer pushes no location.
 	MockGeoURL string
 
+	// NetworkNode is the network node this consumer is attached to (e.g. its
+	// access node), sent with every booking (--network-node). A region
+	// orchestrator with a latency table reads the latency from it. Empty: not
+	// sent.
+	NetworkNode string
+
 	// LocalAPIAddr is the address the loopback REST server (substep
 	// 9c) binds to. The gRPC server in step 10 dials this directly;
 	// production wiring keeps it on 127.0.0.1 so the listener is
@@ -316,7 +322,8 @@ func Run(ctx context.Context, opts Options) error {
 			}
 			return &ollama.Location{Latitude: lat, Longitude: lon, Region: region}
 		},
-		Logger: logger.WithName("localapi"),
+		NetworkNode: opts.NetworkNode,
+		Logger:      logger.WithName("localapi"),
 	})
 	if err != nil {
 		return fmt.Errorf("consumer: build loopback REST server: %w", err)

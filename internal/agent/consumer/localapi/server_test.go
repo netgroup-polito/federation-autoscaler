@@ -828,7 +828,7 @@ func pickFreeAddr(t *testing.T) string {
 	return addr
 }
 
-func TestReservationCreate_AddsTheConsumerLocationToALatencyLimit(t *testing.T) {
+func TestReservationCreate_AddsTheConsumerLocationAndNetworkNode(t *testing.T) {
 	fb := newFakeBroker(t)
 	fb.setHandler(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", brokerapi.ContentTypeJSON)
@@ -842,6 +842,7 @@ func TestReservationCreate_AddsTheConsumerLocationToALatencyLimit(t *testing.T) 
 		ConsumerLocation: func() *ollama.Location {
 			return &ollama.Location{Latitude: 45.07, Longitude: 7.69}
 		},
+		NetworkNode: "f1",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -863,5 +864,8 @@ func TestReservationCreate_AddsTheConsumerLocationToALatencyLimit(t *testing.T) 
 	}
 	if got.ConsumerLocation == nil || got.ConsumerLocation.Latitude != 45.07 {
 		t.Fatalf("booking sent %+v; want the consumer's location", got.ConsumerLocation)
+	}
+	if got.ConsumerNetworkNode != "f1" {
+		t.Fatalf("booking sent network node %q; want f1", got.ConsumerNetworkNode)
 	}
 }

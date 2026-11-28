@@ -149,6 +149,18 @@ spec:
                   ResourceSlice is pinned to it. Private: never returned to the consumer.
                   Empty outside region mode.
                 type: string
+              siteLatencyMs:
+                description: |-
+                  SiteLatencyMs is the round-trip latency between the consumer and Site
+                  computed when the booking was placed: twice the one-way path delay from
+                  the region's latency table, or the estimate from coordinates. Private,
+                  like Site. Unset when not known.
+                type: number
+              siteLatencySource:
+                description: |-
+                  SiteLatencySource is where SiteLatencyMs comes from: "table" or
+                  "coordinates". Empty when the latency is not known.
+                type: string
             required:
             - chunkCount
             - chunkType

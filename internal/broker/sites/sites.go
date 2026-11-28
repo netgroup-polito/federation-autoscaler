@@ -26,14 +26,20 @@ limitations under the License.
 //
 // The site with the most free CPU that still fits the request wins.
 //
-// With a latency limit, a site also needs coordinates (annotations
-// federation-autoscaler.io/latitude and /longitude on any of its nodes) and an
-// estimated round-trip latency to the consumer within the limit.
+// With a latency limit, a site also needs a known round-trip latency to the
+// consumer within the limit. It comes from the region's latency table when
+// the consumer names its network node and the table has it (twice the one-way
+// path delay), else it is estimated from coordinates (annotations
+// federation-autoscaler.io/latitude and /longitude on any of the site's nodes).
+// The latency to the chosen site is returned with it, limit or not.
 package sites
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
+	"os"
 	"sort"
 	"strconv"
 
@@ -51,12 +57,56 @@ const (
 	LongitudeAnnotation = "federation-autoscaler.io/longitude"
 )
 
-// LatencyLimit is a booking's hard latency limit.
-type LatencyLimit struct {
-	// Latitude and Longitude are the consumer's coordinates.
+// Consumer is where a booking's consumer is, and its latency limit.
+type Consumer struct {
+	// NetworkNode is the network node the consumer is attached to, a row of
+	// the latency table. Empty: not sent.
+	NetworkNode string
+	// Latitude and Longitude are the consumer's coordinates, when HasLocation.
 	Latitude, Longitude float64
-	// MaxMs is the highest estimated round-trip latency allowed.
-	MaxMs float64
+	HasLocation         bool
+	// MaxRTTMs is the highest round-trip latency allowed, 0 for no limit.
+	MaxRTTMs float64
+}
+
+// Where the latency to a site comes from.
+const (
+	LatencyFromTable       = "table"
+	LatencyFromCoordinates = "coordinates"
+)
+
+// Choice is the chosen site and the latency to it.
+type Choice struct {
+	Site string
+	// RTTMs is the round-trip latency between the consumer and the site.
+	RTTMs float64
+	// LatencySource is LatencyFromTable or LatencyFromCoordinates, empty when
+	// the latency is not known (then RTTMs is 0).
+	LatencySource string
+}
+
+// Table is a region's latency table: network node -> site -> one-way delay in
+// ms, e.g. the sum of the link delays along the path.
+type Table map[string]map[string]float64
+
+// LoadTable reads a Table from a JSON file.
+func LoadTable(path string) (Table, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var t Table
+	if err := json.Unmarshal(raw, &t); err != nil {
+		return nil, fmt.Errorf("parse latency table %s: %w", path, err)
+	}
+	for from, row := range t {
+		for site, ms := range row {
+			if ms < 0 || math.IsNaN(ms) || math.IsInf(ms, 0) {
+				return nil, fmt.Errorf("latency table %s: %s -> %s is %v ms", path, from, site, ms)
+			}
+		}
+	}
+	return t, nil
 }
 
 // Reason says why Pick found no site.
@@ -91,21 +141,25 @@ type Picker struct {
 	Label string
 	// Namespace is where the Broker's Reservations live.
 	Namespace string
+	// Latency is the region's latency table, nil for none.
+	Latency Table
 }
 
 // Pick returns the site with the most free CPU that can hold want and, with a
-// limit, is within it. With no such site it returns "" and the reason.
-func (p *Picker) Pick(ctx context.Context, want corev1.ResourceList, limit *LatencyLimit) (string, Reason, error) {
+// limit, is within it. With no such site it returns an empty Choice and the
+// reason.
+func (p *Picker) Pick(ctx context.Context, want corev1.ResourceList, c Consumer) (Choice, Reason, error) {
 	all, err := p.Sites(ctx)
 	if err != nil {
-		return "", NoRoom, err
+		return Choice{}, NoRoom, err
 	}
 	names := make([]string, 0, len(all))
 	for name := range all {
 		names = append(names, name)
 	}
 	sort.Strings(names) // stable tie-break
-	best, roomy := "", false
+	var best Choice
+	roomy := false
 	var bestCPU resource.Quantity
 	for _, name := range names {
 		site := all[name]
@@ -113,31 +167,36 @@ func (p *Picker) Pick(ctx context.Context, want corev1.ResourceList, limit *Late
 			continue
 		}
 		roomy = true
-		if limit != nil && !site.within(limit) {
-			continue
+		ms, source := p.latency(name, site, c)
+		if c.MaxRTTMs > 0 && (source == "" || ms > c.MaxRTTMs) {
+			continue // unknown latency cannot be checked, so not accepted
 		}
 		cpu := site.Free[corev1.ResourceCPU]
-		if best == "" || cpu.Cmp(bestCPU) > 0 {
-			best, bestCPU = name, cpu
+		if best.Site == "" || cpu.Cmp(bestCPU) > 0 {
+			best, bestCPU = Choice{Site: name, RTTMs: ms, LatencySource: source}, cpu
 		}
 	}
 	switch {
-	case best != "":
+	case best.Site != "":
 		return best, Found, nil
 	case roomy:
-		return "", TooFar, nil
+		return Choice{}, TooFar, nil
 	default:
-		return "", NoRoom, nil
+		return Choice{}, NoRoom, nil
 	}
 }
 
-// within reports whether the site is known to be within the latency limit.
-func (s *Site) within(limit *LatencyLimit) bool {
-	if !s.HasCoordinates {
-		return false // cannot be checked, so not accepted
+// latency returns the round-trip latency between the consumer and a site and
+// where it comes from: the table first, then coordinates; "" when unknown.
+func (p *Picker) latency(name string, site *Site, c Consumer) (float64, string) {
+	if ms, ok := p.Latency[c.NetworkNode][name]; ok && c.NetworkNode != "" {
+		return 2 * ms, LatencyFromTable
 	}
-	km := geo.HaversineKm(limit.Latitude, limit.Longitude, s.Latitude, s.Longitude)
-	return geo.EstimateLatencyMs(km) <= limit.MaxMs
+	if c.HasLocation && site.HasCoordinates {
+		km := geo.HaversineKm(c.Latitude, c.Longitude, site.Latitude, site.Longitude)
+		return geo.EstimateLatencyMs(km), LatencyFromCoordinates
+	}
+	return 0, ""
 }
 
 // Free returns, per site, what is left for new bookings.

@@ -86,6 +86,18 @@ type ReservationSpec struct {
 	// +optional
 	Site string `json:"site,omitempty"`
 
+	// SiteLatencyMs is the round-trip latency between the consumer and Site
+	// computed when the booking was placed: twice the one-way path delay from
+	// the region's latency table, or the estimate from coordinates. Private,
+	// like Site. Unset when not known.
+	// +optional
+	SiteLatencyMs float64 `json:"siteLatencyMs,omitempty"`
+
+	// SiteLatencySource is where SiteLatencyMs comes from: "table" or
+	// "coordinates". Empty when the latency is not known.
+	// +optional
+	SiteLatencySource string `json:"siteLatencySource,omitempty"`
+
 	// DurationSeconds is how long the consumer asked to keep the booking.
 	// When > 0 the booking expires DurationSeconds after creation; 0 means the
 	// Broker's default (--reservation-timeout; 0 there means never).

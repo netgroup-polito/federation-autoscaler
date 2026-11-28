@@ -106,6 +106,7 @@ func main() {
 		mockEcoURL            string
 		ecoCacheTTL           time.Duration
 		mockGeoURL            string
+		networkNode           string
 		probeUDPPort          int
 		ollamaURL             string
 		ollamaModel           string
@@ -189,6 +190,10 @@ func main() {
 			"changes at most hourly, hence the 1h default; comparative-eco test runs "+
 			"lower this to match their carbonRefreshInterval so providers actually "+
 			"observe the periodic mock-eco re-randomization within a phase.")
+	flag.StringVar(&networkNode, "network-node", "",
+		"Consumer only (M3): the network node this consumer is attached to (e.g. its access node), "+
+			"sent with every booking. A region orchestrator with a latency table reads the latency "+
+			"to each site from it. Empty: not sent.")
 	flag.StringVar(&mockGeoURL, "mock-geo-url", "",
 		"Base URL of the geo-IP service, e.g. http://mock-geo:8080. Used by both "+
 			"roles to resolve this cluster's node IP to a region + coordinates. "+
@@ -405,6 +410,7 @@ func main() {
 			NodeName:          nodeName,
 			AdvertisedIP:      advertisedIP,
 			MockGeoURL:        mockGeoURL,
+			NetworkNode:       networkNode,
 			Logger:            ctrl.Log.WithName("consumer"),
 			Probe:             probe,
 			BrainMode:         brainMode,

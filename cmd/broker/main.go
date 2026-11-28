@@ -27,6 +27,7 @@ limitations under the License.
 package main
 
 import (
+	"errors"
 	"flag"
 	"os"
 	"time"
@@ -80,6 +81,7 @@ func main() {
 		catalogAddr          string
 		catalogWrite         bool
 		siteLabel            string
+		latencyTable         string
 	)
 	flag.StringVar(&apiBindAddress, "api-bind-address", ":8443",
 		"host:port for the Broker REST API HTTPS listener.")
@@ -114,6 +116,11 @@ func main() {
 		"Region orchestrator (M3): the node label naming each node's edge site. When set, every "+
 			"booking is placed on one edge site with enough room (refused with 409 otherwise) and the "+
 			"consumer's Liqo ResourceSlice is pinned to it. Empty (default): off, as on the central broker.")
+	flag.StringVar(&latencyTable, "latency-table", "",
+		"Region orchestrator (M3, with --site-label): a JSON file {\"<network node>\": {\"<site>\": "+
+			"one-way ms}} giving the delay from each consumer's network node to each site. A booking "+
+			"that names its consumerNetworkNode is checked against it (twice the one-way delay against "+
+			"maxLatencyMs), else from coordinates. A file that does not exist means no table.")
 	flag.BoolVar(&catalogWrite, "catalog-write", true,
 		"Whether the broker writes the offer of each accepted advertisement to the catalog "+
 			"(needs --catalog-addr). Set false when the providers write their own offers.")
@@ -181,6 +188,19 @@ func main() {
 	var sitePicker *sites.Picker
 	if siteLabel != "" {
 		sitePicker = &sites.Picker{Reader: mgr.GetAPIReader(), Label: siteLabel, Namespace: apiNamespace}
+		if latencyTable != "" {
+			table, err := sites.LoadTable(latencyTable)
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				setupLog.Info("no latency table: latency from coordinates only", "path", latencyTable)
+			case err != nil:
+				setupLog.Error(err, "invalid --latency-table")
+				os.Exit(1)
+			default:
+				sitePicker.Latency = table
+				setupLog.Info("latency table loaded", "path", latencyTable, "networkNodes", len(table))
+			}
+		}
 		if err := (&brokercontroller.SitePinReconciler{
 			Client:    mgr.GetClient(),
 			Label:     siteLabel,

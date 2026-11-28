@@ -162,7 +162,7 @@ func (s *Server) handleReservationCreate(w http.ResponseWriter, r *http.Request)
 	// Region orchestrator: the whole booking must fit in one edge site. The
 	// pick and the create run under one lock so two bookings never count the
 	// same free room; the site is stored on the Reservation and never returned.
-	var site string
+	var choice sites.Choice
 	if s.sites != nil {
 		s.siteMu.Lock()
 		defer s.siteMu.Unlock()
@@ -170,16 +170,12 @@ func (s *Server) handleReservationCreate(w http.ResponseWriter, r *http.Request)
 		if !req.IsAmount() {
 			want = s.perChunkResources(cadv)
 		}
-		var limit *sites.LatencyLimit
-		if req.MaxLatencyMs > 0 {
-			limit = &sites.LatencyLimit{
-				Latitude:  req.ConsumerLocation.Latitude,
-				Longitude: req.ConsumerLocation.Longitude,
-				MaxMs:     req.MaxLatencyMs,
-			}
+		consumer := sites.Consumer{NetworkNode: req.ConsumerNetworkNode, MaxRTTMs: req.MaxLatencyMs}
+		if loc := req.ConsumerLocation; loc != nil {
+			consumer.Latitude, consumer.Longitude, consumer.HasLocation = loc.Latitude, loc.Longitude, true
 		}
 		var reason sites.Reason
-		site, reason, err = s.sites.Pick(ctx, want, limit)
+		choice, reason, err = s.sites.Pick(ctx, want, consumer)
 		if err != nil {
 			s.log.Error(err, "edge site pick failed", "requestId", requestID)
 			writeError(w, http.StatusInternalServerError, ErrorResponse{
@@ -270,7 +266,9 @@ func (s *Server) handleReservationCreate(w http.ResponseWriter, r *http.Request)
 
 	resv := buildReservation(resName, s.namespace, &req, consumerID,
 		consumerEntry.LiqoClusterID, cadv.Spec.LiqoClusterID, perChunk)
-	resv.Spec.Site = site
+	resv.Spec.Site = choice.Site
+	resv.Spec.SiteLatencyMs = choice.RTTMs
+	resv.Spec.SiteLatencySource = choice.LatencySource
 	if err := s.client.Create(ctx, resv); err != nil {
 		s.log.Error(err, "create Reservation failed", "name", resName, "requestId", requestID)
 		// Roll back the chunks we just reserved — otherwise they stay marked
@@ -294,6 +292,11 @@ func (s *Server) handleReservationCreate(w http.ResponseWriter, r *http.Request)
 			"err", err.Error(), "name", resName, "requestId", requestID)
 	}
 
+	if choice.Site != "" {
+		s.log.Info("booking placed on an edge site", "name", resName, "consumer", consumerID,
+			"site", choice.Site, "rttMs", choice.RTTMs, "latencySource", choice.LatencySource,
+			"consumerNetworkNode", req.ConsumerNetworkNode, "requestId", requestID)
+	}
 	writeJSON(w, http.StatusCreated, reservationResponseFromCR(resv))
 }
 
@@ -335,13 +338,13 @@ func validateReservationRequest(req *ReservationRequest) error {
 	return nil
 }
 
-// validateLatencyLimit checks MaxLatencyMs and ConsumerLocation.
+// validateLatencyLimit checks MaxLatencyMs, ConsumerLocation and DurationSeconds.
 func validateLatencyLimit(req *ReservationRequest) error {
 	switch {
 	case req.MaxLatencyMs < 0:
 		return fmt.Errorf("maxLatencyMs must be >= 0, got %v", req.MaxLatencyMs)
-	case req.MaxLatencyMs > 0 && req.ConsumerLocation == nil:
-		return errors.New("consumerLocation is required with maxLatencyMs")
+	case req.MaxLatencyMs > 0 && req.ConsumerLocation == nil && req.ConsumerNetworkNode == "":
+		return errors.New("consumerNetworkNode or consumerLocation is required with maxLatencyMs")
 	case req.DurationSeconds < 0:
 		return fmt.Errorf("durationSeconds must be >= 0, got %d", req.DurationSeconds)
 	}
