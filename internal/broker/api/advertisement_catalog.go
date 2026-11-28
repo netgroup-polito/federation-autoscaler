@@ -17,54 +17,21 @@ limitations under the License.
 package api
 
 import (
-	"context"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	brokerv1alpha1 "github.com/netgroup-polito/federation-autoscaler/api/broker/v1alpha1"
-	"github.com/netgroup-polito/federation-autoscaler/internal/broker/chunk"
 	"github.com/netgroup-polito/federation-autoscaler/internal/catalog"
 )
 
 // catalogSiteID is the single site every provider has in Phase 1.
 const catalogSiteID = "default"
 
-// catalogWriteTimeout bounds one catalog write, so an unreachable catalog
-// cannot hold an advertisement for long.
-const catalogWriteTimeout = 2 * time.Second
-
-// publishOffer writes the provider's offer to the catalog, if one is
-// configured. It is best effort: a failure is logged at Info and never fails
-// the advertisement, because the ClusterAdvertisement stays the source of
-// truth and the next advertisement rewrites the offer.
-//
-// It writes nothing when the catalog is off or when catalogWriteDisabled is set
-// (the providers then write their own offers).
-func (s *Server) publishOffer(
-	ctx context.Context,
-	req *AdvertisementRequest,
-	cadv *brokerv1alpha1.ClusterAdvertisement,
-	res chunk.Result,
-	requestID string,
-) {
-	if s.catalog == nil || s.catalogWriteDisabled {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, catalogWriteTimeout)
-	defer cancel()
-	offer := OfferFromAdvertisement(req, cadv.Status.ReservedChunks, res.PerChunk, time.Now())
-	if err := s.catalog.UpsertOffer(ctx, offer); err != nil {
-		s.log.Info("catalog write failed (will retry next advertisement)",
-			"err", err.Error(), "clusterId", req.ClusterID, "requestId", requestID)
-	}
-}
-
 // OfferFromAdvertisement maps an accepted advertisement to the catalog Offer.
 // Available is the FREE capacity: the advertised resources minus
 // reserved x PerChunk, per resource, never below zero.
-// The broker and the provider agent both call it, so they build the same offer.
+// The provider agent calls it to build its own offer.
 func OfferFromAdvertisement(
 	req *AdvertisementRequest,
 	reserved int32,

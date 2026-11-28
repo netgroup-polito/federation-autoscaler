@@ -30,7 +30,6 @@ import (
 
 	"github.com/netgroup-polito/federation-autoscaler/internal/broker/chunk"
 	"github.com/netgroup-polito/federation-autoscaler/internal/broker/sites"
-	"github.com/netgroup-polito/federation-autoscaler/internal/catalog"
 )
 
 // Compile-time interface checks: Runnable plugs into the controller-runtime
@@ -77,13 +76,6 @@ type RunnableOptions struct {
 	// Status.ExpiresAt. Zero falls back to defaultReservationTimeout.
 	ReservationTimeout time.Duration
 
-	// Catalog is the optional offer catalog writer. Nil means the catalog is off.
-	Catalog catalog.Writer
-
-	// CatalogWriteDisabled stops the Server writing offers even when Catalog is
-	// set (see ServerOptions). The zero value means the Server writes.
-	CatalogWriteDisabled bool
-
 	// NoDefaultExpiry: see ServerOptions.
 	NoDefaultExpiry bool
 
@@ -129,15 +121,13 @@ func NewRunnable(opts RunnableOptions) (*Runnable, error) {
 	}
 
 	srv := NewServer(ServerOptions{
-		Logger:               log,
-		Client:               opts.Client,
-		Namespace:            opts.Namespace,
-		Sizer:                opts.Sizer,
-		ReservationTimeout:   opts.ReservationTimeout,
-		Catalog:              opts.Catalog,
-		CatalogWriteDisabled: opts.CatalogWriteDisabled,
-		Sites:                opts.Sites,
-		NoDefaultExpiry:      opts.NoDefaultExpiry,
+		Logger:             log,
+		Client:             opts.Client,
+		Namespace:          opts.Namespace,
+		Sizer:              opts.Sizer,
+		ReservationTimeout: opts.ReservationTimeout,
+		Sites:              opts.Sites,
+		NoDefaultExpiry:    opts.NoDefaultExpiry,
 	})
 
 	httpSrv := &http.Server{
