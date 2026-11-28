@@ -101,6 +101,14 @@ type Options struct {
 	// means the provider writes no offer.
 	Catalog catalog.Writer
 
+	// ProviderName, RegionID and BookingEndpoint become the offer's provider,
+	// siteId and bookingEndpoint (see advertise.Options). The catalog
+	// requires ProviderName and BookingEndpoint, so they must be set
+	// whenever Catalog is.
+	ProviderName    string
+	RegionID        string
+	BookingEndpoint string
+
 	// NodeName is the node this agent pod runs on (NODE_NAME downward API); its IP
 	// is auto-discovered and geolocated (see advertise.Options). AdvertisedIP
 	// optionally overrides it (--advertised-ip). Empty NodeName + empty
@@ -196,22 +204,25 @@ func Run(ctx context.Context, opts Options) error {
 	)
 
 	publisher, err := advertise.New(advertise.Options{
-		Client:        opts.Client,
-		LocalClient:   opts.LocalClient,
-		ClusterID:     opts.ClusterID,
-		LiqoClusterID: opts.LiqoClusterID,
-		PriceFile:     opts.PriceFile,
-		CapacityFile:  opts.CapacityFile,
-		RenewableFile: opts.RenewableFile,
-		NodeName:      opts.NodeName,
-		AdvertisedIP:  opts.AdvertisedIP,
-		MockEcoURL:    opts.MockEcoURL,
-		MockGeoURL:    opts.MockGeoURL,
-		EcoCacheTTL:   opts.EcoCacheTTL,
-		ProbeUDPPort:  opts.ProbeUDPPort,
-		Interval:      opts.AdvertisementInterval,
-		Logger:        logger.WithName("advertise"),
-		Catalog:       opts.Catalog,
+		Client:          opts.Client,
+		LocalClient:     opts.LocalClient,
+		ClusterID:       opts.ClusterID,
+		LiqoClusterID:   opts.LiqoClusterID,
+		PriceFile:       opts.PriceFile,
+		CapacityFile:    opts.CapacityFile,
+		RenewableFile:   opts.RenewableFile,
+		NodeName:        opts.NodeName,
+		AdvertisedIP:    opts.AdvertisedIP,
+		MockEcoURL:      opts.MockEcoURL,
+		MockGeoURL:      opts.MockGeoURL,
+		EcoCacheTTL:     opts.EcoCacheTTL,
+		ProbeUDPPort:    opts.ProbeUDPPort,
+		Interval:        opts.AdvertisementInterval,
+		Logger:          logger.WithName("advertise"),
+		Catalog:         opts.Catalog,
+		ProviderName:    opts.ProviderName,
+		RegionID:        opts.RegionID,
+		BookingEndpoint: opts.BookingEndpoint,
 		// The probe's poll-staleness gate is a "broker reachability"
 		// signal in practice, so a successful advertisement also
 		// refreshes it — same semantics as the poller's hook.
