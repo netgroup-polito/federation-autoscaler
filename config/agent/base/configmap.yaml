@@ -56,6 +56,11 @@ data:
   # offer to (the fa_provider role sets it when fa_catalog is true).
   brainMode: "central"
   catalogAddr: ""
+  # Provider only: the provider's name (the company) and the region it offers
+  # capacity in, written into its offer. The fa_provider role sets both when
+  # fa_catalog is true; the name is required when catalogAddr is set.
+  providerName: ""
+  regionId: "default"
   # Consumer only (M3): where a provider takes bookings when it is not the
   # broker at brokerUrl, as "provider=https://host:port,..." (e.g. a region
   # orchestrator). Empty: every booking goes to brokerUrl. Offers will carry

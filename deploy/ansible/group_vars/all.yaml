@@ -204,3 +204,10 @@ fa_catalog_node_port: 30379
 
 # Address the consumer and provider clusters use to reach the catalog Redis.
 fa_catalog_addr: "{{ broker_address }}:{{ fa_catalog_node_port }}"
+
+# Name and region written into each provider's offer when fa_catalog is true.
+# Set them per provider host in the inventory (the name is the company, e.g.
+# "Telco A"; the region e.g. "piemonte"). The name is required with fa_catalog:
+# the fa_provider role stops before deploying anything when it is empty.
+fa_provider_name: ""
+fa_region_id: "default"
