@@ -53,7 +53,7 @@ data:
   # catalogAddr (host:port). Booking goes through the Broker in both modes.
   # The fa_consumer role sets these from fa_brain / fa_catalog_addr.
   # On a provider, a non-empty catalogAddr is the catalog it writes its own
-  # offer to (the fa_provider role sets it from fa_catalog_provider_write).
+  # offer to (the fa_provider role sets it when fa_catalog is true).
   brainMode: "central"
   catalogAddr: ""
   # Consumer only (M3): where a provider takes bookings when it is not the
