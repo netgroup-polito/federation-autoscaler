@@ -45,6 +45,12 @@ const ccNamespace = "federation-autoscaler-system"
 type fakeOllama struct {
 	answer func(call int) string
 	hold   chan struct{}
+	// byPrompt, when set, answers by the request's prompt instead of by its
+	// arrival order, and holdPrompt holds only the requests whose prompt
+	// contains it (instead of the first one): concurrent requests can reach
+	// the fake in any order.
+	byPrompt   func(prompt string) string
+	holdPrompt string
 
 	mu      sync.Mutex
 	prompts []string
@@ -61,23 +67,50 @@ func (f *fakeOllama) client(t *testing.T) *ollama.Client {
 		f.prompts = append(f.prompts, req.Prompt)
 		call := len(f.prompts)
 		f.mu.Unlock()
-		if call == 1 && f.hold != nil {
+		switch {
+		case f.holdPrompt != "":
+			if strings.Contains(req.Prompt, f.holdPrompt) {
+				<-f.hold
+			}
+		case call == 1 && f.hold != nil:
 			<-f.hold
 		}
+		answer := ""
+		if f.byPrompt != nil {
+			answer = f.byPrompt(req.Prompt)
+		} else {
+			answer = f.answer(call)
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"response": f.answer(call), "done": true})
+		_ = json.NewEncoder(w).Encode(map[string]any{"response": answer, "done": true})
 	}))
 	t.Cleanup(srv.Close)
 	return ollama.New(srv.URL, "test-model")
 }
 
-func (f *fakeOllama) prompt(i int) string {
+// firstPrompt returns the first prompt sent to the fake, "" when none was.
+func (f *fakeOllama) firstPrompt() string {
+	if all := f.all(); len(all) > 0 {
+		return all[0]
+	}
+	return ""
+}
+
+// asked reports whether any prompt sent to the fake contains s.
+func (f *fakeOllama) asked(s string) bool {
+	for _, p := range f.all() {
+		if strings.Contains(p, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// all returns every prompt sent to the fake so far.
+func (f *fakeOllama) all() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if i >= len(f.prompts) {
-		return ""
-	}
-	return f.prompts[i]
+	return append([]string(nil), f.prompts...)
 }
 
 func ranking(ids ...string) string {
@@ -178,7 +211,7 @@ func TestConsumerChoiceAI_MasksWhileThinkingThenGrowsTheChoice(t *testing.T) {
 	close(llm.hold)
 	eventually(t, ts, func(map[string]int32) {}, onlyGrowable("p3"))
 
-	prompt := llm.prompt(0)
+	prompt := llm.firstPrompt()
 	if !strings.Contains(prompt, "close to me") || !strings.Contains(prompt, `"region":"LOM"`) {
 		t.Errorf("the model must receive the request and the consumer's location:\n%s", prompt)
 	}
@@ -186,14 +219,17 @@ func TestConsumerChoiceAI_MasksWhileThinkingThenGrowsTheChoice(t *testing.T) {
 
 // A ranking computed for an old prompt must never be applied to the new one.
 func TestConsumerChoiceAI_DiscardsRankingForSupersededPrompt(t *testing.T) {
+	// Answered by prompt, not by arrival order: the old and the new selection
+	// run concurrently and may reach the fake in either order.
 	llm := &fakeOllama{
-		answer: func(call int) string {
-			if call == 1 {
+		byPrompt: func(prompt string) string {
+			if strings.Contains(prompt, "the dirtiest please") {
 				return ranking("p1", "p2", "p3") // the answer to the old prompt
 			}
 			return ranking("p3", "p2", "p1")
 		},
-		hold: make(chan struct{}),
+		hold:       make(chan struct{}),
+		holdPrompt: "the dirtiest please", // the old selection stays pending
 	}
 	kube := newFakeKubeClient(consumerChoicePolicy("the dirtiest please"))
 	ts := aiTestServer(t, newFakeBroker(t), kube, llm.client(t))
@@ -216,8 +252,8 @@ func TestConsumerChoiceAI_DiscardsRankingForSupersededPrompt(t *testing.T) {
 			t.Fatalf("the old prompt's choice p1 was applied to the new prompt: %+v", hr)
 		}
 	}, onlyGrowable("p3"))
-	if got := llm.prompt(1); !strings.Contains(got, "the greenest please") {
-		t.Errorf("a fresh selection must be made for the new prompt; second prompt:\n%s", got)
+	if !llm.asked("the greenest please") {
+		t.Errorf("a fresh selection must be made for the new prompt; prompts:\n%s", strings.Join(llm.all(), "\n---\n"))
 	}
 }
 
@@ -350,7 +386,7 @@ func TestConsumerChoiceAI_WaitsForTheBrokerToApplyThePolicy(t *testing.T) {
 			}
 		}
 	}
-	if got := llm.prompt(0); got != "" {
+	if got := llm.firstPrompt(); got != "" {
 		t.Fatal("the model must not be asked to choose from a list masked for another policy")
 	}
 

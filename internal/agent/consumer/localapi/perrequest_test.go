@@ -147,8 +147,8 @@ func TestPerRequestPrompt_RankedWithoutConsumerChoicePolicy(t *testing.T) {
 	serveResp(fb, sizedResp(3, 3))
 
 	eventuallyQ(t, ts, NodeGroupQuery{Prompt: closest}, onlyGrowable("p2"))
-	if !strings.Contains(llm.prompt(0), closest) {
-		t.Errorf("the model must receive the request's own text:\n%s", llm.prompt(0))
+	if !strings.Contains(llm.firstPrompt(), closest) {
+		t.Errorf("the model must receive the request's own text:\n%s", llm.firstPrompt())
 	}
 	got := s.LastSelection()
 	if got == nil || !got.PerRequest || got.Prompt != closest {
@@ -170,7 +170,7 @@ func TestPerRequestPrompt_CentralModeOtherPolicyPassesThrough(t *testing.T) {
 	if hr := getQuery(t, ts, NodeGroupQuery{Prompt: closest}); hr["p1"] != 3 || hr["p2"] != 0 {
 		t.Errorf("head-room = %+v, want the Broker's Price view unchanged", hr)
 	}
-	if llm.prompt(0) != "" {
+	if llm.firstPrompt() != "" {
 		t.Error("the model must not be called")
 	}
 }
@@ -390,7 +390,7 @@ func TestNoGrowableProviderSkipsTheAI(t *testing.T) {
 			t.Fatalf("waiting = %q, want empty (nothing to choose from)", got.Waiting)
 		}
 	}
-	if llm.prompt(0) != "" {
+	if llm.firstPrompt() != "" {
 		t.Error("the model must not be asked when no provider has room")
 	}
 }

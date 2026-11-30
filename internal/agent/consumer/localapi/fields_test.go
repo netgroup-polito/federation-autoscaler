@@ -88,7 +88,7 @@ func TestFieldsJob_ModelReadsTheTextCodeRanks(t *testing.T) {
 	q := NodeGroupQuery{Prompt: "I need 2 VMs in Turin."}
 	eventuallyQ(t, ts, q, onlyGrowable("p2"))
 
-	if got := llm.prompt(0); got != "Request: I need 2 VMs in Turin." || strings.Contains(got, "p1") {
+	if got := llm.firstPrompt(); got != "Request: I need 2 VMs in Turin." || strings.Contains(got, "p1") {
 		t.Errorf("the model must get only the request; prompt:\n%s", got)
 	}
 	sel := s.LastSelection()
@@ -135,7 +135,7 @@ func TestRankJob_ExclusionAppliedInCode(t *testing.T) {
 	q := NodeGroupQuery{Prompt: "1 VM, not in Frankfurt"}
 	eventuallyQ(t, ts, q, onlyGrowable("p1"))
 
-	if got := llm.prompt(0); strings.Contains(got, `"p3"`) {
+	if got := llm.firstPrompt(); strings.Contains(got, `"p3"`) {
 		t.Errorf("the excluded provider must not be sent to the model; prompt:\n%s", got)
 	}
 	sel := s.LastSelection()
