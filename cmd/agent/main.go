@@ -88,6 +88,7 @@ func main() {
 		role                  string
 		clusterID             string
 		liqoClusterID         string
+		externalLiqoPeer      string
 		brokerURL             string
 		clientCertPath        string
 		clientKeyPath         string
@@ -124,6 +125,8 @@ func main() {
 		"Broker-facing identifier of this cluster (must match the CN of --client-cert).")
 	flag.StringVar(&liqoClusterID, "liqo-cluster-id", "",
 		"Liqo cluster identifier of this cluster (from `liqoctl status`).")
+	flag.StringVar(&externalLiqoPeer, "external-liqo-peer", os.Getenv("EXTERNAL_LIQO_PEER"),
+		"Provider Liqo ID of an existing operator-managed peering (consumer only).")
 	flag.StringVar(&brokerURL, "broker-url", "",
 		"HTTPS URL of the Broker (e.g. https://broker.example.com:8443).")
 	flag.StringVar(&clientCertPath, "client-cert", "",
@@ -398,6 +401,7 @@ func main() {
 			LocalClient:       localClient,
 			ClusterID:         clusterID,
 			LiqoClusterID:     liqoClusterID,
+			ExternalLiqoPeer:  externalLiqoPeer,
 			LocalAPIAddr:      localAPIAddr,
 			HeartbeatInterval: heartbeatInterval,
 			ConsoleAddr:       consoleAddr,

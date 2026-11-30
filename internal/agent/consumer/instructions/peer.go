@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -60,6 +61,9 @@ type PeerConfig struct {
 	// created. Required.
 	Namespace string
 
+	// ExternalLiqoPeer is the Liqo ID of an operator-managed peering to reuse.
+	ExternalLiqoPeer string
+
 	// LiqoctlPath overrides the path to the liqoctl binary. Empty
 	// falls back to "liqoctl" (resolved via $PATH).
 	LiqoctlPath string
@@ -86,6 +90,7 @@ type PeerConfig struct {
 //  4. materialises a VirtualNodeState CR so the gRPC server starts
 //     advertising the chunk.
 //
+// For an operator-managed peer, steps 1 and 2 are skipped.
 // The Liqo NamespaceOffloading is intentionally NOT created here — it
 // is a per-K8s-namespace singleton (Liqo's webhook hardcodes the name
 // to "offloading") that operators stamp once per workload namespace
@@ -125,9 +130,6 @@ func NewPeerHandler(cfg PeerConfig) poller.HandlerFunc {
 		if cfg.Namespace == "" {
 			return nil, errors.New("peer handler: Namespace is required")
 		}
-		if in.Kubeconfig == "" {
-			return nil, errors.New("instruction missing inline kubeconfig")
-		}
 		if in.ProviderLiqoClusterID == "" {
 			return nil, errors.New("instruction missing providerLiqoClusterId")
 		}
@@ -143,71 +145,86 @@ func NewPeerHandler(cfg PeerConfig) poller.HandlerFunc {
 		handlerStart := time.Now()
 		stepStart := handlerStart
 
-		// 1. Persist the kubeconfig Secret.
-		if err := persistKubeconfig(ctx, cfg.LocalClient, cfg.Namespace, in.ReservationID, in.Kubeconfig); err != nil {
-			return nil, fmt.Errorf("persist kubeconfig: %w", err)
-		}
-		logStep(logger, "peer", "kubeconfig-secret", stepStart)
-
-		// 2. Write the kubeconfig to a temp file and run `liqoctl peer`.
-		kubeconfigPath, cleanup, err := writeKubeconfigToTempFile(in.ReservationID, in.Kubeconfig)
-		if err != nil {
-			return nil, fmt.Errorf("stage kubeconfig: %w", err)
-		}
-		defer cleanup()
-
-		execCtx, cancelExec := context.WithTimeout(ctx, cfg.ExecTimeout)
-		defer cancelExec()
-		// Force NodePort for the provider-side gateway-server Service.
-		// Liqo's default is LoadBalancer, which on Kind / on-prem
-		// clusters without an LB provisioner leaves the Service's
-		// EXTERNAL-IP stuck in <pending> forever. liqoctl peer then
-		// hangs at "Waiting for gateway server Service to be created"
-		// even though the Service technically exists — it never gets
-		// an externalIP and the wait loop times out. NodePort sidesteps
-		// the LB entirely; the underlying Pod gets a stable nodePort
-		// that the consumer side reaches via the shared kind docker
-		// network. See liqoctl peer --gw-server-service-type flag.
-		// --create-resource-slice=false: liqoctl establishes networking,
-		// authentication and the gateway, and we own the ResourceSlice.
-		//
-		// Left at its default (true), `liqoctl peer` creates a slice named
-		// after the PROVIDER cluster (pkg/liqoctl/peer/handler.go
-		// ensureOffloading -> Name: string(providerClusterID)). Liqo then
-		// propagates ResourceSlice.Name -> VirtualNode.Name -> Node.Name
-		// unchanged, so that naming caps a provider at exactly ONE borrowed
-		// node no matter how many chunks are reserved: a second reservation
-		// to the same provider re-runs CreateOrUpdate on the same slice and
-		// silently resizes the one node instead of adding another. Owning
-		// the slice lets us name it per reservation (rs-<reservationID>), so
-		// N reservations to one provider yield N distinct nodes.
-		//
-		// Sizing moves with it: the chunk's cpu/memory now goes on our slice
-		// (see ensureResourceSlice) rather than through --cpu/--memory. The
-		// constraint itself still matters — an unconstrained slice grants the
-		// provider's FULL allocatable, so the node becomes the whole provider
-		// instead of one chunk, the scheduler over-packs it, and CA (which
-		// plans against the chunk-sized template) over-provisions.
-		args := []string{
-			"peer",
-			"--remote-kubeconfig", kubeconfigPath,
-			"--gw-server-service-type", "NodePort",
-			"--create-resource-slice=false",
-		}
-		logger.V(1).Info("running liqoctl", "path", cfg.LiqoctlPath, "args", args)
-		stepStart = time.Now()
-		_, stderr, err := cfg.Run(execCtx, cfg.LiqoctlPath, args...)
-		if err != nil {
-			trimmed := strings.TrimSpace(string(stderr))
-			if trimmed == "" {
-				trimmed = "(no stderr)"
+		if cfg.ExternalLiqoPeer != "" && in.ProviderLiqoClusterID == cfg.ExternalLiqoPeer {
+			peer := &unstructured.Unstructured{}
+			peer.SetGroupVersionKind(foreignClusterGVK)
+			if err := cfg.LocalClient.Get(ctx, ctrlclient.ObjectKey{Name: cfg.ExternalLiqoPeer}, peer); err != nil {
+				return nil, fmt.Errorf("get operator-managed ForeignCluster %q: %w", cfg.ExternalLiqoPeer, err)
 			}
-			// Timed even on failure: a peer that burns the full 10 min exec
-			// timeout is exactly the case a benchmark run needs to see.
-			logStep(logger, "peer", "liqoctl-peer-failed", stepStart)
-			return nil, fmt.Errorf("liqoctl peer failed: %w — stderr: %s", err, trimmed)
+			if peer.GetDeletionTimestamp() != nil {
+				return nil, fmt.Errorf("operator-managed ForeignCluster %q is being deleted", cfg.ExternalLiqoPeer)
+			}
+		} else {
+			if in.Kubeconfig == "" {
+				return nil, errors.New("instruction missing inline kubeconfig")
+			}
+
+			// 1. Persist the kubeconfig Secret.
+			if err := persistKubeconfig(ctx, cfg.LocalClient, cfg.Namespace, in.ReservationID, in.Kubeconfig); err != nil {
+				return nil, fmt.Errorf("persist kubeconfig: %w", err)
+			}
+			logStep(logger, "peer", "kubeconfig-secret", stepStart)
+
+			// 2. Write the kubeconfig to a temp file and run `liqoctl peer`.
+			kubeconfigPath, cleanup, err := writeKubeconfigToTempFile(in.ReservationID, in.Kubeconfig)
+			if err != nil {
+				return nil, fmt.Errorf("stage kubeconfig: %w", err)
+			}
+			defer cleanup()
+
+			execCtx, cancelExec := context.WithTimeout(ctx, cfg.ExecTimeout)
+			defer cancelExec()
+			// Force NodePort for the provider-side gateway-server Service.
+			// Liqo's default is LoadBalancer, which on Kind / on-prem
+			// clusters without an LB provisioner leaves the Service's
+			// EXTERNAL-IP stuck in <pending> forever. liqoctl peer then
+			// hangs at "Waiting for gateway server Service to be created"
+			// even though the Service technically exists — it never gets
+			// an externalIP and the wait loop times out. NodePort sidesteps
+			// the LB entirely; the underlying Pod gets a stable nodePort
+			// that the consumer side reaches via the shared kind docker
+			// network. See liqoctl peer --gw-server-service-type flag.
+			// --create-resource-slice=false: liqoctl establishes networking,
+			// authentication and the gateway, and we own the ResourceSlice.
+			//
+			// Left at its default (true), `liqoctl peer` creates a slice named
+			// after the PROVIDER cluster (pkg/liqoctl/peer/handler.go
+			// ensureOffloading -> Name: string(providerClusterID)). Liqo then
+			// propagates ResourceSlice.Name -> VirtualNode.Name -> Node.Name
+			// unchanged, so that naming caps a provider at exactly ONE borrowed
+			// node no matter how many chunks are reserved: a second reservation
+			// to the same provider re-runs CreateOrUpdate on the same slice and
+			// silently resizes the one node instead of adding another. Owning
+			// the slice lets us name it per reservation (rs-<reservationID>), so
+			// N reservations to one provider yield N distinct nodes.
+			//
+			// Sizing moves with it: the chunk's cpu/memory now goes on our slice
+			// (see ensureResourceSlice) rather than through --cpu/--memory. The
+			// constraint itself still matters — an unconstrained slice grants the
+			// provider's FULL allocatable, so the node becomes the whole provider
+			// instead of one chunk, the scheduler over-packs it, and CA (which
+			// plans against the chunk-sized template) over-provisions.
+			args := []string{
+				"peer",
+				"--remote-kubeconfig", kubeconfigPath,
+				"--gw-server-service-type", "NodePort",
+				"--create-resource-slice=false",
+			}
+			logger.V(1).Info("running liqoctl", "path", cfg.LiqoctlPath, "args", args)
+			stepStart = time.Now()
+			_, stderr, err := cfg.Run(execCtx, cfg.LiqoctlPath, args...)
+			if err != nil {
+				trimmed := strings.TrimSpace(string(stderr))
+				if trimmed == "" {
+					trimmed = "(no stderr)"
+				}
+				// Timed even on failure: a peer that burns the full 10 min exec
+				// timeout is exactly the case a benchmark run needs to see.
+				logStep(logger, "peer", "liqoctl-peer-failed", stepStart)
+				return nil, fmt.Errorf("liqoctl peer failed: %w — stderr: %s", err, trimmed)
+			}
+			logStep(logger, "peer", "liqoctl-peer", stepStart)
 		}
-		logStep(logger, "peer", "liqoctl-peer", stepStart)
 
 		// 3. Create the ResourceSlice claiming this reservation's chunk. This
 		// is the object that actually produces the borrowed node — it lands in

@@ -38,6 +38,10 @@ ok()   { printf '\033[1;32m  ✔\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m  ! \033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
+validate_liqo_id() {
+  [[ ${#1} -le 63 && $1 =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "invalid Liqo cluster ID: $1"
+}
+
 # retry <max_attempts> <sleep_seconds> <cmd...> — run cmd, retrying on
 # failure up to max_attempts times with a fixed sleep between attempts.
 # Meant for steps that touch external network resources (e.g. `liqoctl

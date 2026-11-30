@@ -53,6 +53,15 @@ func newFakeKubeClient() ctrlclient.Client {
 	return clientfake.NewClientBuilder().WithScheme(scheme).Build()
 }
 
+func getTestVirtualNodeState(ctx context.Context, c ctrlclient.Client) (*autoscalingv1alpha1.VirtualNodeState, error) {
+	vns := &autoscalingv1alpha1.VirtualNodeState{}
+	err := c.Get(ctx, types.NamespacedName{
+		Name:      virtualNodeStateName(testResID),
+		Namespace: testNamespace,
+	}, vns)
+	return vns, err
+}
+
 // stubRun returns a RunFunc that yields a fixed (stderr, err) pair on
 // every invocation. stdout is unused by the consumer handlers (Peer
 // and Unpeer don't read liqoctl's stdout), so the helper omits it.
@@ -187,7 +196,7 @@ func TestPeer_HappyPath_PersistsSecretRunsLiqoctlAndCreatesCRs(t *testing.T) {
 		t.Errorf("ResourceSlice spec.resources.cpu: want \"2\", got %q", cpu)
 	}
 	// VirtualNodeState CR created with the right spec.
-	vns, err := getVirtualNodeState(context.Background(), c, testNamespace, testResID)
+	vns, err := getTestVirtualNodeState(context.Background(), c)
 	if err != nil {
 		t.Fatalf("VirtualNodeState not created: %v", err)
 	}

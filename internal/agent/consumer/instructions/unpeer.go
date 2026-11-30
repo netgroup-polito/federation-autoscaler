@@ -51,6 +51,9 @@ type UnpeerConfig struct {
 	// falls back to "liqoctl" (resolved via $PATH).
 	LiqoctlPath string
 
+	// ExternalLiqoPeer is the Liqo ID of a peering the agent must not tear down.
+	ExternalLiqoPeer string
+
 	// ExecTimeout caps how long the handler waits for liqoctl unpeer
 	// to exit. Defaults to DefaultUnpeerExecTimeout.
 	ExecTimeout time.Duration
@@ -147,10 +150,13 @@ func NewUnpeerHandler(cfg UnpeerConfig) poller.HandlerFunc {
 		//    authentication and gateway that EVERY chunk borrowed from this
 		//    provider rides on. Running it while a sibling reservation is
 		//    still live would strand that sibling's node.
+		externalPeer := cfg.ExternalLiqoPeer != "" && in.ProviderLiqoClusterID == cfg.ExternalLiqoPeer
 		kubeconfig, err := loadKubeconfigFromSecret(ctx, cfg.LocalClient, cfg.Namespace, in.ReservationID)
 		switch {
 		case err != nil:
 			return nil, err
+		case externalPeer:
+			logger.V(1).Info("keeping operator-managed peering up")
 		case !in.LastChunk:
 			logger.V(1).Info("other reservations still hold this provider; keeping the peering up")
 		case kubeconfig == "":
@@ -201,7 +207,7 @@ func NewUnpeerHandler(cfg UnpeerConfig) poller.HandlerFunc {
 		//    with Authentication Healthy. The broker ref-counts the gate for
 		//    us (handleUnpeering: LastChunk = no other active reservation to
 		//    this provider).
-		if in.LastChunk && in.ProviderLiqoClusterID != "" {
+		if in.LastChunk && !externalPeer && in.ProviderLiqoClusterID != "" {
 			if err := deleteForeignCluster(ctx, cfg.LocalClient, in.ProviderLiqoClusterID); err != nil {
 				return nil, err
 			}
@@ -214,7 +220,7 @@ func NewUnpeerHandler(cfg UnpeerConfig) poller.HandlerFunc {
 			Payload: &brokerapi.ResultPayload{
 				Kind:           brokerapi.PayloadKindUnpeer,
 				ReleasedChunks: in.ChunkCount,
-				TunnelDropped:  in.LastChunk,
+				TunnelDropped:  in.LastChunk && !externalPeer,
 			},
 		}, nil
 	}

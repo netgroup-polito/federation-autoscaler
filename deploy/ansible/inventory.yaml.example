@@ -5,8 +5,7 @@
 # as long as host_vars below match.
 #
 # Per-host required vars:
-#   cluster_id    Logical cluster name. Becomes the agent cert CN, the
-#                 Liqo cluster ID, and the ClusterAdvertisement name.
+#   cluster_id    Broker cluster name (agent cert CN and advertisement name).
 #                 Must be unique across the federation and DNS-safe.
 #   pod_cidr      Pod CIDR for k3s. MUST NOT overlap with other clusters
 #                 in this inventory (the Liqo network plane requires it).
@@ -25,6 +24,10 @@
 # The `mocks` group below is a dedicated cluster hosting mock-eco + mock-geo
 # (option A). When present, its address is auto-wired into every agent as
 # --mock-*-url; omit the group to run without the eco/latency strategies.
+
+# Optional Liqo settings: liqo_cluster_id defaults to cluster_id. On a consumer,
+# fa_external_liqo_peer names an operator-managed peer by its Liqo ID.
+# The agent reuses that peering without creating or tearing it down.
 
 all:
   vars:

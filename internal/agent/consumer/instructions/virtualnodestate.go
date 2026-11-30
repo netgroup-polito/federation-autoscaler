@@ -23,7 +23,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	autoscalingv1alpha1 "github.com/netgroup-polito/federation-autoscaler/api/autoscaling/v1alpha1"
@@ -113,22 +112,6 @@ func deleteVirtualNodeState(
 		return fmt.Errorf("delete VirtualNodeState %q: %w", vns.Name, err)
 	}
 	return nil
-}
-
-// getVirtualNodeState fetches a VirtualNodeState by reservation id. A
-// helper kept here (rather than inlined) so unit tests can reach for
-// the canonical lookup without re-deriving the name.
-func getVirtualNodeState(
-	ctx context.Context,
-	c ctrlclient.Client,
-	namespace, reservationID string,
-) (*autoscalingv1alpha1.VirtualNodeState, error) {
-	vns := &autoscalingv1alpha1.VirtualNodeState{}
-	err := c.Get(ctx, types.NamespacedName{
-		Name:      virtualNodeStateName(reservationID),
-		Namespace: namespace,
-	}, vns)
-	return vns, err
 }
 
 // deriveChunkType classifies a Reservation's per-chunk resources into
