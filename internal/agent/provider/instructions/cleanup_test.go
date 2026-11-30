@@ -35,6 +35,15 @@ func cleanupInstruction(consumerID string) *brokerapi.InstructionView {
 	}
 }
 
+// cleanupInstructionLiqo is cleanupInstruction with the Liqo-specific
+// consumer ID set — the shape real reservations produce when the
+// Broker-facing ID and the Liqo cluster ID differ.
+func cleanupInstructionLiqo(consumerID, liqoID string) *brokerapi.InstructionView {
+	in := cleanupInstruction(consumerID)
+	in.ConsumerLiqoClusterID = liqoID
+	return in
+}
+
 func TestCleanup_HappyPath(t *testing.T) {
 	h := NewCleanupHandler(CleanupConfig{
 		Run: stubRun("", "", nil),
@@ -64,6 +73,35 @@ func TestCleanup_PassesArgsToLiqoctl(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"delete", "peering-user", "--consumer-cluster-id", "consumer-x"}
+	if len(seenArgs) != len(want) {
+		t.Fatalf("args length: want %d, got %d (%v)", len(want), len(seenArgs), seenArgs)
+	}
+	for i, w := range want {
+		if seenArgs[i] != w {
+			t.Errorf("args[%d]: want %q, got %q", i, w, seenArgs[i])
+		}
+	}
+}
+
+func TestCleanup_PrefersConsumerLiqoClusterID(t *testing.T) {
+	// Mirror of TestGenerateKubeconfig_PrefersConsumerLiqoClusterID:
+	// when the Broker-facing ID and the Liqo cluster ID differ, liqoctl
+	// delete must receive the SAME ID the generate handler minted the
+	// peering-user under, or the delete reports "not found" and is
+	// silently treated as success, leaking the peering-user forever.
+	var seenArgs []string
+	h := NewCleanupHandler(CleanupConfig{
+		LiqoctlPath: "/fake/liqoctl",
+		Run: func(_ context.Context, _ string, args ...string) ([]byte, []byte, error) {
+			seenArgs = args
+			return nil, nil, nil
+		},
+	})
+	if _, err := h(context.Background(),
+		cleanupInstructionLiqo("broker-id", "liqo-id")); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"delete", "peering-user", "--consumer-cluster-id", "liqo-id"}
 	if len(seenArgs) != len(want) {
 		t.Fatalf("args length: want %d, got %d (%v)", len(want), len(seenArgs), seenArgs)
 	}
@@ -109,6 +147,29 @@ func TestCleanup_HardFailure_PropagatesStderr(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("error should surface stderr; got %q", err.Error())
+	}
+}
+
+func TestCleanup_MissingLiqoUserDoesNotTryAnotherIdentity(t *testing.T) {
+	for _, stderr := range []string{"", "peering-user not found"} {
+		t.Run("stderr="+stderr, func(t *testing.T) {
+			calls := 0
+			h := NewCleanupHandler(CleanupConfig{Run: func(_ context.Context, _ string, args ...string) ([]byte, []byte, error) {
+				calls++
+				if got := args[len(args)-1]; got != "liqo-id" {
+					t.Fatalf("delete called for %q, want liqo-id", got)
+				}
+				if stderr != "" {
+					return nil, []byte(stderr), errors.New("exit status 1")
+				}
+				// Liqo 1.3 succeeds even if there is nothing to delete.
+				return nil, nil, nil
+			}})
+			res, err := h(context.Background(), cleanupInstructionLiqo("broker-id", "liqo-id"))
+			if err != nil || res.Status != brokerapi.ResultStatusSucceeded || calls != 1 {
+				t.Fatalf("want one successful delete attempt; calls=%d result=%v err=%v", calls, res, err)
+			}
+		})
 	}
 }
 

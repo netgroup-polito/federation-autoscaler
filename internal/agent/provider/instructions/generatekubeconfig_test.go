@@ -42,6 +42,15 @@ func gkInstruction(consumerID string) *brokerapi.InstructionView {
 	}
 }
 
+// gkInstructionLiqo is gkInstruction with the Liqo-specific consumer ID set —
+// the shape real reservations produce when the Broker-facing ID and the Liqo
+// cluster ID differ (management name vs Liqo identity).
+func gkInstructionLiqo(consumerID, liqoID string) *brokerapi.InstructionView {
+	in := gkInstruction(consumerID)
+	in.ConsumerLiqoClusterID = liqoID
+	return in
+}
+
 // -----------------------------------------------------------------------------
 // Happy path
 // -----------------------------------------------------------------------------
@@ -107,6 +116,36 @@ func TestGenerateKubeconfig_PassesConsumerClusterIDToLiqoctl(t *testing.T) {
 	want := []string{"generate", "peering-user", "--consumer-cluster-id", "consumer-xyz"}
 	if len(seenArgs) != len(want) {
 		t.Fatalf("args length: want %d, got %d (%v)", len(want), len(seenArgs), seenArgs)
+	}
+	for i := range want {
+		if seenArgs[i] != want[i] {
+			t.Errorf("args[%d]: want %q, got %q", i, want[i], seenArgs[i])
+		}
+	}
+}
+
+func TestGenerateKubeconfig_PrefersConsumerLiqoClusterID(t *testing.T) {
+	// When the Broker-facing ID and the Liqo cluster ID differ, liqoctl
+	// must receive the LIQO one: the tenant namespace, RoleBinding and
+	// CSR identity are all keyed on the Liqo ID. Regression test for the
+	// deployment where consumerClusterId=broker-id but the
+	// consumer's Liqo ID is liqo-id.
+	var seenArgs []string
+	h := NewGenerateKubeconfigHandler(GenerateKubeconfigConfig{
+		LiqoctlPath: "/fake/liqoctl",
+		Run: func(_ context.Context, _ string, args ...string) ([]byte, []byte, error) {
+			seenArgs = args
+			return []byte("kubeconfig-bytes"), nil, nil
+		},
+	})
+
+	if _, err := h(context.Background(),
+		gkInstructionLiqo("broker-id", "liqo-id")); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"generate", "peering-user", "--consumer-cluster-id", "liqo-id"}
+	if len(seenArgs) != len(want) {
+		t.Fatalf("args: want %v, got %v", want, seenArgs)
 	}
 	for i := range want {
 		if seenArgs[i] != want[i] {

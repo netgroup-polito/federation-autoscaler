@@ -61,6 +61,15 @@ type Identity struct {
 // IdentityForRole derives the Identity for a Kind role. central gets
 // its own identity even though it doesn't run an agent — Liqo's install
 // requires a cluster-id and we reuse the same naming.
+//
+// NOTE: LiqoClusterID is set equal to ClusterID on purpose (the demo
+// convention). The provider handlers' prefer-Liqo-ID fallbacks and the
+// gRPC node template's ProviderLiqoClusterID label therefore exercise
+// only the coincident-ID path here; deployments where the two differ
+// (Broker-facing management name vs Liqo identity) are covered by unit
+// tests (TestGenerateKubeconfig_PrefersConsumerLiqoClusterID,
+// TestCleanup_PrefersConsumerLiqoClusterID,
+// TestNodeGroupTemplateNodeInfo_BuildsAndSerializes), not by e2e.
 func IdentityForRole(role kind.Role) Identity {
 	clusterID := kind.ClusterName(role)
 	return Identity{
