@@ -167,7 +167,7 @@ A **2-second read cache** in front of the node-groups fetch collapses CA's burst
 | `Refresh` / `Cleanup` | No-ops; the server keeps no long-lived state to refresh. Node-group reads go through the 2 s cache; the other RPCs fetch fresh through the agent. |
 | `NodeGroupGetOptions` | **Unimplemented** (the one opted-out RPC; CA falls back to its own flag defaults such as `--max-node-provision-time`). |
 
-The vendored proto under `internal/grpcserver/protos/` is **pinned to cluster-autoscaler v1.32.0**. Message shapes differ between CA master and tagged releases (`NodeGroupTemplateNodeInfoResponse.nodeInfo` is a structured `*v1.Node` on v1.32+, raw bytes on master). Bump the proto only in lock-step with the deployed CA image tag; a mismatch surfaces as a nil-pointer panic inside CA.
+The vendored proto under `internal/grpcserver/protos/` is kept wire-compatible with cluster-autoscaler v1.32.0 **and** ≥ v1.35: the peer fields those generations send (`nodeBytes`, `pod_bytes`, `startTimestamp`/`endTimestamp`) are mirrored alongside the older typed fields, and the server fills/accepts both shapes (see §8.3). `NodeGroupAutoscalingOptions` is the exception — it stays on the 1.32 numbering and is wire-incompatible with CA ≥ 1.35, safe only while `NodeGroupGetOptions` stays unimplemented. A mismatch on the filled fields surfaces as a nil-pointer panic inside CA, so bump the proto only in lock-step with the deployed CA image tag.
 
 > **Implemented in:** `cmd/grpc-server/`, `internal/grpcserver/` (`server.go` incl. the 2 s cache, `rpc_readonly.go`, `rpc_mutating.go`, `rpc_lifecycle.go`, `nodetemplate.go`), `internal/grpcserver/agentclient/` (typed local-API client), `internal/grpcserver/protos/`, `internal/controller/autoscaling/{virtualnodestate,resourcerequest}_controller.go`. Deployed via `config/grpc-server/`.
 
@@ -520,7 +520,7 @@ The five routes listed in §4.3. The local API is a thin synchronous proxy of th
 
 ### 8.3 gRPC (CA → gRPC server)
 
-The upstream `externalgrpc.proto` contract, 14 of 15 RPCs implemented (§4.2), proto pinned to cluster-autoscaler v1.32.0.
+The upstream `externalgrpc.proto` contract, 14 of 15 RPCs implemented (§4.2), proto kept compatible with cluster-autoscaler v1.32.0 **and** ≥ v1.35: the peer fields those versions send (`nodeBytes`, `pod_bytes`, `startTimestamp`/`endTimestamp`) are mirrored alongside the older typed fields, and the gRPC server fills/accepts both shapes so one server serves either CA generation. Caveat: `NodeGroupAutoscalingOptions` stays on the 1.32 numbering and is wire-incompatible with CA ≥ 1.35 — safe only while `NodeGroupGetOptions` remains unimplemented; regenerate that message from the 1.35 proto before implementing it (see `internal/grpcserver/protos/README.md`).
 
 > **Implemented in:** `internal/broker/api/` (`server.go` route table, `types.go` wire types + error codes, `middleware.go`), `internal/agent/client/endpoints.go` (agent-side client), `internal/agent/consumer/localapi/server.go`, `internal/grpcserver/protos/`.
 

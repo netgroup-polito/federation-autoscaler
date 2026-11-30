@@ -26,6 +26,7 @@
 #                   [--ai-engine auto|ollama|vllm] [--ai-gpus <n>] [--ai-replicas MIN[:MAX]]]
 #                  [--pod-cidr <cidr>] [--service-cidr <cidr>]
 #                  [--liqo-provider <k3s|kubeadm|…>] [--skip-liqo]
+#                  [--liqo-cluster-id <id>] [--external-liqo-peer <provider-liqo-id>]
 #                  [--ca-image <img>] [--scale-down-unneeded-time <dur>]
 #                  [--skip-liqo-dashboard] [--install-metrics-server]
 #                  [--liqo-dashboard-dir <dir>]
@@ -33,6 +34,8 @@
 #   --bundle       Join bundle from `central-up.sh join --cluster-id <id>`.
 #   --cluster-id   MUST equal the id the bundle was minted for (the cert CN);
 #                  unique + DNS-safe across the federation.
+#   --liqo-cluster-id  Actual Liqo ID; defaults to --cluster-id.
+#   --external-liqo-peer  Reuse an operator-managed peering without tearing it down.
 #   --mock-geo-url Optional coordinate endpoint (from mock-up.sh) enabling the
 #                  latency strategy for this consumer; omit to opt out.
 #   --ollama-url   Optional base URL of an Ollama server the agent can reach (e.g.
@@ -77,6 +80,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 
 BUNDLE=""
 CLUSTER_ID=""
+LIQO_CLUSTER_ID=""
+EXTERNAL_LIQO_PEER=""
 KUBECONFIG_FLAG=""
 PUBLIC_ENDPOINT=""
 MOCK_GEO_URL=""
@@ -104,6 +109,8 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --bundle)                    BUNDLE="$2"; shift 2 ;;
     --cluster-id)                CLUSTER_ID="$2"; shift 2 ;;
+    --liqo-cluster-id)           LIQO_CLUSTER_ID="${2:?--liqo-cluster-id needs an ID}"; shift 2 ;;
+    --external-liqo-peer)        EXTERNAL_LIQO_PEER="${2:?--external-liqo-peer needs an ID}"; shift 2 ;;
     --tag)                       TAG="$2"; shift 2 ;;
     --registry)                  REGISTRY="$2"; shift 2 ;;
     --kubeconfig)                KUBECONFIG_FLAG="$2"; shift 2 ;;
@@ -139,9 +146,18 @@ done
 
 [[ -n "$BUNDLE"     ]] || die "--bundle <file.tgz> is required (see --help)"
 [[ -n "$CLUSTER_ID" ]] || die "--cluster-id <id> is required"
+LIQO_CLUSTER_ID="${LIQO_CLUSTER_ID:-$CLUSTER_ID}"
+validate_liqo_id "$LIQO_CLUSTER_ID"
+if [[ -n "$EXTERNAL_LIQO_PEER" ]]; then
+  validate_liqo_id "$EXTERNAL_LIQO_PEER"
+fi
 [[ -f "$BUNDLE"     ]] || die "--bundle file not found: $BUNDLE"
 ensure_tools kubectl openssl tar
 use_kubeconfig "$KUBECONFIG_FLAG"
+if [[ -n "$EXTERNAL_LIQO_PEER" ]]; then
+  kubectl get foreigncluster "$EXTERNAL_LIQO_PEER" >/dev/null || \
+    die "cannot read operator-managed ForeignCluster '$EXTERNAL_LIQO_PEER' on the consumer"
+fi
 
 GRPC_ADDR="grpc-server.${NAMESPACE}.svc.cluster.local:9443"
 
@@ -213,8 +229,8 @@ elif kubectl get deploy liqo-controller-manager -n liqo >/dev/null 2>&1 && \
   ok "Liqo already installed and healthy — skipping"
 else
   ensure_tools liqoctl
-  log "Installing Liqo (cluster-id ${CLUSTER_ID})"
-  liqo_args=(install "$LIQO_PROVIDER" --cluster-id "$CLUSTER_ID" --timeout 20m)
+  log "Installing Liqo (cluster-id ${LIQO_CLUSTER_ID})"
+  liqo_args=(install "$LIQO_PROVIDER" --cluster-id "$LIQO_CLUSTER_ID" --timeout 20m)
   [[ -n "$POD_CIDR"     ]] && liqo_args+=(--pod-cidr "$POD_CIDR")
   [[ -n "$SERVICE_CIDR" ]] && liqo_args+=(--service-cidr "$SERVICE_CIDR")
   # Retries transient network hiccups (e.g. DNS lookup timeouts to GitHub for
@@ -262,8 +278,8 @@ fi
 #    optionally, at the Ollama server ConsumerChoice asks (empty URL = no LLM).
 log "Configuring agent-config (broker + mock-geo URL$([[ -z "$OLLAMA_URL" ]] || echo ' + Ollama'))"
 kubectl -n "$NAMESPACE" patch configmap agent-config --type merge -p \
-  "$(printf '{"data":{"clusterId":"%s","liqoClusterId":"%s","brokerUrl":"%s","mockEcoUrl":"","mockGeoUrl":"%s","ollamaUrl":"%s","ollamaModel":"%s","ollamaTimeout":"%s","llmApi":"%s","aiJob":"%s"}}' \
-      "$CLUSTER_ID" "$CLUSTER_ID" "$BROKER_URL" "$MOCK_GEO_URL" \
+  "$(printf '{"data":{"clusterId":"%s","liqoClusterId":"%s","externalLiqoPeer":"%s","brokerUrl":"%s","mockEcoUrl":"","mockGeoUrl":"%s","ollamaUrl":"%s","ollamaModel":"%s","ollamaTimeout":"%s","llmApi":"%s","aiJob":"%s"}}' \
+      "$CLUSTER_ID" "$LIQO_CLUSTER_ID" "$EXTERNAL_LIQO_PEER" "$BROKER_URL" "$MOCK_GEO_URL" \
       "$OLLAMA_URL" "$OLLAMA_MODEL" "$OLLAMA_TIMEOUT" "$LLM_API" "$AI_JOB")" >/dev/null
 
 # 8. Cluster Autoscaler (externalgrpc -> gRPC server) + Liqo NamespaceOffloading.

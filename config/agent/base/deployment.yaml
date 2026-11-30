@@ -115,6 +115,12 @@ spec:
             configMapKeyRef:
               name: agent-config
               key: liqoClusterId
+        - name: EXTERNAL_LIQO_PEER
+          valueFrom:
+            configMapKeyRef:
+              name: agent-config
+              key: externalLiqoPeer
+              optional: true
         - name: BROKER_URL
           valueFrom:
             configMapKeyRef:

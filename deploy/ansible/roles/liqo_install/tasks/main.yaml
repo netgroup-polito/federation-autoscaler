@@ -26,7 +26,7 @@
   ansible.builtin.shell:
     cmd: |
       KUBECONFIG={{ cluster_kubeconfig }} liqoctl install k3s \
-        --cluster-id {{ cluster_id }} \
+        --cluster-id {{ liqo_cluster_id | default(cluster_id) | quote }} \
         --pod-cidr {{ pod_cidr }} \
         --service-cidr {{ service_cidr }} \
         --timeout 10m

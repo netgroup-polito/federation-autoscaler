@@ -69,7 +69,10 @@ const (
 	liqoReplicationLabelValue = "true"
 	liqoRemoteIDLabel         = "liqo.io/remoteID"
 	liqoRemoteClusterIDLabel  = "liqo.io/remote-cluster-id"
-	liqoCreateVirtualNodeAnn  = "liqo.io/create-virtual-node"
+	// ^ Keep in sync with LiqoRemoteClusterIDLabel in
+	// internal/grpcserver/nodetemplate.go — both must match
+	// liqo/pkg/consts.RemoteClusterID.
+	liqoCreateVirtualNodeAnn = "liqo.io/create-virtual-node"
 
 	// liqoTenantNamespaceLabel marks a Liqo tenant namespace; combined with
 	// liqoRemoteClusterIDLabel it identifies the one for a given provider.

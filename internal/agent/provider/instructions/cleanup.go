@@ -103,14 +103,21 @@ func NewCleanupHandler(cfg CleanupConfig) poller.HandlerFunc {
 			return nil, fmt.Errorf("unexpected kind %q (want %s)",
 				in.Kind, autoscalingv1alpha1.ProviderInstructionCleanup)
 		}
-		if in.ConsumerClusterID == "" {
-			return nil, errors.New("instruction is missing consumerClusterId")
+		// Mirror the GenerateKubeconfig handler: liqoctl keys the
+		// peering-user on the consumer's LIQO cluster ID, falling back to
+		// the Broker-facing ID only when the Liqo-specific one is absent.
+		// The fallback is logged loudly: an instruction without its Liqo
+		// ID means upstream data loss, and minting/deleting credentials
+		// under the wrong identity fails with a confusing liqoctl error.
+		consumerLiqoID, err := resolveConsumerLiqoID(in, cfg.Logger)
+		if err != nil {
+			return nil, err
 		}
 
 		execCtx, cancel := context.WithTimeout(ctx, cfg.ExecTimeout)
 		defer cancel()
 
-		args := []string{"delete", "peering-user", "--consumer-cluster-id", in.ConsumerClusterID}
+		args := []string{"delete", "peering-user", "--consumer-cluster-id", consumerLiqoID}
 		cfg.Logger.V(1).Info("running liqoctl",
 			"path", cfg.LiqoctlPath, "args", args, "reservationId", in.ReservationID)
 
@@ -123,6 +130,8 @@ func NewCleanupHandler(cfg CleanupConfig) poller.HandlerFunc {
 		// noop, not a failure.
 		trimmed := strings.TrimSpace(string(stderr))
 		if isNotFound(trimmed) {
+			// Never guess a second identity. Liqo can return success for a missing
+			// user, and the Broker-facing ID may name a different Liqo cluster.
 			cfg.Logger.V(1).Info("cleanup target already gone — treated as success",
 				"reservationId", in.ReservationID, "stderr", trimmed)
 			return succeededNoPayload(), nil

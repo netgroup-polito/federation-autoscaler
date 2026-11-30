@@ -68,7 +68,7 @@ func TestCleanup_HappyPath_DeletesAllLocalState(t *testing.T) {
 	if exists, _ := objectExists(ctx, c, resourceSliceGVK, testNamespace, "rs-"+testResID); exists {
 		t.Error("ResourceSlice still present after Cleanup")
 	}
-	if _, err := getVirtualNodeState(ctx, c, testNamespace, testResID); err == nil {
+	if _, err := getTestVirtualNodeState(ctx, c); err == nil {
 		t.Error("VirtualNodeState still present after Cleanup")
 	}
 	if err := c.Get(ctx, types.NamespacedName{

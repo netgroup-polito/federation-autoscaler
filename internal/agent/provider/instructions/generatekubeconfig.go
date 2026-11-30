@@ -98,14 +98,25 @@ func NewGenerateKubeconfigHandler(cfg GenerateKubeconfigConfig) poller.HandlerFu
 			return nil, fmt.Errorf("unexpected kind %q (want %s)",
 				in.Kind, autoscalingv1alpha1.ProviderInstructionGenerateKubeconfig)
 		}
-		if in.ConsumerClusterID == "" {
-			return nil, errors.New("instruction is missing consumerClusterId")
+		// liqoctl wants the consumer's LIQO cluster ID (the identity the
+		// tenant namespace and RoleBinding subjects are keyed on), not the
+		// Broker-facing cluster ID. The two differ whenever a deployment
+		// registers its clusters under management names (e.g.
+		// "broker-id" vs Liqo's "liqo-id"); passing the
+		// Broker-facing ID mints credentials for a cluster ID that does
+		// not exist, and Liqo's namespace lookup fails with a confusing
+		// admission-webhook error. Fall back to the Broker-facing ID only
+		// when the Liqo-specific one is absent (single-ID deployments
+		// where the two coincide).
+		consumerLiqoID, err := resolveConsumerLiqoID(in, cfg.Logger)
+		if err != nil {
+			return nil, err
 		}
 
 		execCtx, cancel := context.WithTimeout(ctx, cfg.ExecTimeout)
 		defer cancel()
 
-		args := []string{"generate", "peering-user", "--consumer-cluster-id", in.ConsumerClusterID}
+		args := []string{"generate", "peering-user", "--consumer-cluster-id", consumerLiqoID}
 		cfg.Logger.V(1).Info("running liqoctl",
 			"path", cfg.LiqoctlPath, "args", args, "reservationId", in.ReservationID)
 

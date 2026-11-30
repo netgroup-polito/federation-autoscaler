@@ -102,6 +102,39 @@ Set the image once and reuse it: `--registry docker.io/kazem26 --tag v0.1.5`
 
 ---
 
+### Reuse an operator-managed Liqo peering
+
+Use the broker ID (the join certificate CN) for `--cluster-id` and the
+installed Liqo ID for `--liqo-cluster-id`. If the latter is omitted, both
+IDs use `--cluster-id`.
+
+- **Provider:** add `--skip-liqo --liqo-cluster-id <provider-liqo-id>`.
+- **Consumer:** add `--skip-liqo --liqo-cluster-id <consumer-liqo-id>` and
+  `--external-liqo-peer <provider-liqo-id>`.
+
+Set `--ca-image` to a Cluster Autoscaler release that matches the consumer's
+Kubernetes minor version. Build the agent with `LIQOCTL_VERSION` set to the
+installed Liqo version.
+
+Verify the directional peering and offloading before starting; the agent reuses
+that `ForeignCluster` and will not repair it. It creates and releases only its
+own reservation slices and nodes for this peer. Keep `--external-liqo-peer`
+configured while it is operator-managed, and do not use `--uninstall-liqo` on
+teardown. Other peers still use the normal agent-managed lifecycle. The broker
+still asks the provider to mint and clean up a peering-user, so do not share
+that user with manual operations.
+
+### Upgrade from credentials minted under a broker ID
+
+On the provider, inventory RoleBindings (all namespaces) and CSRs with the
+label `liqo.io/peering-user-name=liqo-peer-user-<old-id>`. Confirm that the
+resources belong to the old autoscaler deployment and that no active peering
+still uses those credentials. Only then, using the provider admin context,
+run `liqoctl delete peering-user --consumer-cluster-id <old-id>` and recheck
+those objects. Do not infer ownership from the label or the CLI exit status
+alone. Runtime cleanup uses the configured Liqo ID and does not try a second
+identity on a miss.
+
 ## 3. Drive it (same as the demo)
 
 1. **Broker dashboard** — `http://<central-ip>:30444/` — watch advertisements

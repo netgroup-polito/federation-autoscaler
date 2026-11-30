@@ -90,6 +90,9 @@ type Options struct {
 	// "liqoctl" (resolved via $PATH).
 	LiqoctlPath string
 
+	// ExternalLiqoPeer names an operator-managed provider peering by Liqo ID.
+	ExternalLiqoPeer string
+
 	// HeartbeatInterval overrides heartbeat.DefaultInterval (15 s). Exposed so
 	// the cadence can be swept without a rebuild; note that the agent's
 	// readiness window is sized off it in cmd/agent, so the two move together.
@@ -215,19 +218,21 @@ func Run(ctx context.Context, opts Options) error {
 	opts.Registry.RegisterReservation(
 		autoscalingv1alpha1.ReservationInstructionPeer,
 		instructions.NewPeerHandler(instructions.PeerConfig{
-			LocalClient: opts.LocalClient,
-			Namespace:   namespace,
-			LiqoctlPath: opts.LiqoctlPath,
-			Logger:      logger.WithName("peer"),
+			ExternalLiqoPeer: opts.ExternalLiqoPeer,
+			LocalClient:      opts.LocalClient,
+			Namespace:        namespace,
+			LiqoctlPath:      opts.LiqoctlPath,
+			Logger:           logger.WithName("peer"),
 		}),
 	)
 	opts.Registry.RegisterReservation(
 		autoscalingv1alpha1.ReservationInstructionUnpeer,
 		instructions.NewUnpeerHandler(instructions.UnpeerConfig{
-			LocalClient: opts.LocalClient,
-			Namespace:   namespace,
-			LiqoctlPath: opts.LiqoctlPath,
-			Logger:      logger.WithName("unpeer"),
+			ExternalLiqoPeer: opts.ExternalLiqoPeer,
+			LocalClient:      opts.LocalClient,
+			Namespace:        namespace,
+			LiqoctlPath:      opts.LiqoctlPath,
+			Logger:           logger.WithName("unpeer"),
 		}),
 	)
 	opts.Registry.RegisterReservation(

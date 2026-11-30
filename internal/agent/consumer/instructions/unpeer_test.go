@@ -103,7 +103,7 @@ func TestUnpeer_HappyPath_DeletesEverythingOnLastChunk(t *testing.T) {
 		t.Error("ResourceSlice still present after Unpeer")
 	}
 	// VirtualNodeState CR gone.
-	if _, err := getVirtualNodeState(ctx, c, testNamespace, testResID); err == nil {
+	if _, err := getTestVirtualNodeState(ctx, c); err == nil {
 		t.Error("VirtualNodeState still present after Unpeer")
 	}
 	// Kubeconfig Secret deleted (LastChunk=true).
@@ -119,6 +119,77 @@ func TestUnpeer_HappyPath_DeletesEverythingOnLastChunk(t *testing.T) {
 	}
 	if !ranLiqoctl.Load() {
 		t.Error("liqoctl unpeer was not invoked")
+	}
+}
+
+func TestExternalLiqoPeer_PreservesManualPeeringOnLastRelease(t *testing.T) {
+	ctx := context.Background()
+	c := newFakeKubeClient()
+	in := peerInstruction()
+	in.Kubeconfig = ""
+	peerID := in.ProviderLiqoClusterID
+	noExec := func(context.Context, string, ...string) ([]byte, []byte, error) {
+		t.Fatal("liqoctl must not run for an operator-managed peering")
+		return nil, nil, nil
+	}
+	peer := NewPeerHandler(PeerConfig{
+		LocalClient: c, Namespace: testNamespace, ExternalLiqoPeer: peerID, Run: noExec,
+	})
+	if _, err := peer(ctx, in); !apierrors.IsNotFound(err) {
+		t.Fatalf("want missing ForeignCluster error, got %v", err)
+	}
+	fc := &unstructured.Unstructured{}
+	fc.SetGroupVersionKind(foreignClusterGVK)
+	fc.SetName(peerID)
+	if err := c.Create(ctx, fc); err != nil {
+		t.Fatal(err)
+	}
+	tenantNS := liqoTenantNamespacePrefix + peerID
+	manualSlice := &unstructured.Unstructured{}
+	manualSlice.SetGroupVersionKind(resourceSliceGVK)
+	manualSlice.SetNamespace(tenantNS)
+	manualSlice.SetName(peerID)
+	if err := c.Create(ctx, manualSlice); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	sliceName := "rs-" + testResID
+	if exists, err := objectExists(ctx, c, resourceSliceGVK, tenantNS, sliceName); err != nil || !exists {
+		t.Fatalf("expected reservation slice: exists=%t err=%v", exists, err)
+	}
+	if content, err := loadKubeconfigFromSecret(ctx, c, testNamespace, testResID); content != "" || err != nil {
+		t.Fatalf("external peer must not persist a kubeconfig: content=%t err=%v", content != "", err)
+	}
+	// Simulate a reservation from before the agent was configured to reuse the peer.
+	if err := persistKubeconfig(ctx, c, testNamespace, testResID, "apiVersion: v1"); err != nil {
+		t.Fatal(err)
+	}
+	unpeer := NewUnpeerHandler(UnpeerConfig{
+		LocalClient: c, Namespace: testNamespace, ExternalLiqoPeer: peerID, Run: noExec,
+	})
+	res, err := unpeer(ctx, unpeerInstruction(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Payload.TunnelDropped {
+		t.Error("manual tunnel reported as dropped")
+	}
+	if exists, err := objectExists(ctx, c, foreignClusterGVK, "", peerID); err != nil || !exists {
+		t.Fatalf("manual ForeignCluster must survive: exists=%t err=%v", exists, err)
+	}
+	if exists, err := objectExists(ctx, c, resourceSliceGVK, tenantNS, sliceName); err != nil || exists {
+		t.Errorf("reservation slice must be deleted: exists=%t err=%v", exists, err)
+	}
+	if exists, err := objectExists(ctx, c, resourceSliceGVK, tenantNS, peerID); err != nil || !exists {
+		t.Errorf("manual ResourceSlice must survive: exists=%t err=%v", exists, err)
+	}
+	if _, err := getTestVirtualNodeState(ctx, c); !apierrors.IsNotFound(err) {
+		t.Errorf("VirtualNodeState must be deleted, got %v", err)
+	}
+	if content, err := loadKubeconfigFromSecret(ctx, c, testNamespace, testResID); content != "" || err != nil {
+		t.Errorf("legacy kubeconfig Secret must be deleted, got content=%t err=%v", content != "", err)
 	}
 }
 

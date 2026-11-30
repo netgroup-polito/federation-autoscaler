@@ -19,11 +19,13 @@
 #                  [--eco-cache-ttl <duration>]
 #                  [--pod-cidr <cidr>] [--service-cidr <cidr>]
 #                  [--liqo-provider <k3s|kubeadm|…>] [--skip-liqo]
+#                  [--liqo-cluster-id <id>]
 #
 #   --bundle       Join bundle from `central-up.sh join --cluster-id <id>`
 #                  (broker URL + federation CA + this cluster's client cert/key).
 #   --cluster-id   MUST equal the id the bundle was minted for (the client cert CN)
 #                  and be unique + DNS-safe across the federation.
+#   --liqo-cluster-id  Actual Liqo ID; defaults to --cluster-id.
 #   --mock-*-url   Optional carbon/coordinate endpoints (from mock-up.sh) enabling
 #                  the eco/latency strategies; omit for a price-only provider.
 #   --eco-cache-ttl  How long carbon intensity is cached before re-fetching from
@@ -43,6 +45,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 
 BUNDLE=""
 CLUSTER_ID=""
+LIQO_CLUSTER_ID=""
 KUBECONFIG_FLAG=""
 PUBLIC_ENDPOINT=""
 MOCK_ECO_URL=""
@@ -59,6 +62,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --bundle)          BUNDLE="$2"; shift 2 ;;
     --cluster-id)      CLUSTER_ID="$2"; shift 2 ;;
+    --liqo-cluster-id) LIQO_CLUSTER_ID="${2:?--liqo-cluster-id needs an ID}"; shift 2 ;;
     --tag)             TAG="$2"; shift 2 ;;
     --registry)        REGISTRY="$2"; shift 2 ;;
     --kubeconfig)      KUBECONFIG_FLAG="$2"; shift 2 ;;
@@ -78,6 +82,8 @@ done
 
 [[ -n "$BUNDLE"     ]] || die "--bundle <file.tgz> is required (see --help)"
 [[ -n "$CLUSTER_ID" ]] || die "--cluster-id <id> is required"
+LIQO_CLUSTER_ID="${LIQO_CLUSTER_ID:-$CLUSTER_ID}"
+validate_liqo_id "$LIQO_CLUSTER_ID"
 [[ -f "$BUNDLE"     ]] || die "--bundle file not found: $BUNDLE"
 ensure_tools kubectl tar
 use_kubeconfig "$KUBECONFIG_FLAG"
@@ -106,8 +112,8 @@ elif kubectl get deploy liqo-controller-manager -n liqo >/dev/null 2>&1 && \
   ok "Liqo already installed and healthy — skipping"
 else
   ensure_tools liqoctl
-  log "Installing Liqo (cluster-id ${CLUSTER_ID})"
-  liqo_args=(install "$LIQO_PROVIDER" --cluster-id "$CLUSTER_ID" --timeout 20m)
+  log "Installing Liqo (cluster-id ${LIQO_CLUSTER_ID})"
+  liqo_args=(install "$LIQO_PROVIDER" --cluster-id "$LIQO_CLUSTER_ID" --timeout 20m)
   [[ -n "$POD_CIDR"     ]] && liqo_args+=(--pod-cidr "$POD_CIDR")
   [[ -n "$SERVICE_CIDR" ]] && liqo_args+=(--service-cidr "$SERVICE_CIDR")
   # Retries transient network hiccups (e.g. DNS lookup timeouts to GitHub for
@@ -130,7 +136,7 @@ apply_overlay "${FA_REPO_ROOT}/config/standalone/agent-provider" "agent"
 log "Configuring agent-config (broker + mock URLs)"
 kubectl -n "$NAMESPACE" patch configmap agent-config --type merge -p \
   "$(printf '{"data":{"clusterId":"%s","liqoClusterId":"%s","brokerUrl":"%s","mockEcoUrl":"%s","mockGeoUrl":"%s"%s}}' \
-      "$CLUSTER_ID" "$CLUSTER_ID" "$BROKER_URL" "$MOCK_ECO_URL" "$MOCK_GEO_URL" \
+      "$CLUSTER_ID" "$LIQO_CLUSTER_ID" "$BROKER_URL" "$MOCK_ECO_URL" "$MOCK_GEO_URL" \
       "${ECO_CACHE_TTL:+,\"ecoCacheTtl\":\"$ECO_CACHE_TTL\"}")" >/dev/null
 kubectl -n "$NAMESPACE" rollout restart deploy/agent
 kubectl -n "$NAMESPACE" rollout status deploy/agent --timeout=300s
