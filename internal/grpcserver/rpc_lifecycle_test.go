@@ -24,6 +24,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -134,6 +135,41 @@ func TestPricingNodePrice_RejectsMissingNode(t *testing.T) {
 	}
 }
 
+func TestPricingNodePrice_TimestampPeerFields(t *testing.T) {
+	// CA >= 1.35 sends StartTimestamp/EndTimestamp (timestamppb) instead
+	// of the metav1.Time StartTime/EndTime fields; the price must use them.
+	fb := &fakeLocalAPI{
+		nodeGroups: &brokerapi.NodeGroupListResponse{
+			NodeGroups: []brokerapi.NodeGroupView{
+				{
+					ID: "p1/standard", ProviderClusterID: "p1",
+					Type: brokerv1alpha1.ChunkTypeStandard,
+					Cost: quantityPtr("100m"), // 0.1 per chunk-hour
+				},
+			},
+		},
+		virtualNodes: &localapi.VirtualNodeListResponse{
+			VirtualNodes: []localapi.VirtualNodeView{
+				{Name: "vn-1", NodeGroupID: "p1/standard", Phase: autoscalingv1alpha1.VirtualNodeStatePhaseRunning},
+			},
+		},
+	}
+	client := newRunningServer(t, fb)
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(2 * time.Hour)
+	resp, err := client.PricingNodePrice(context.Background(), &protos.PricingNodePriceRequest{
+		Node:           &protos.ExternalGrpcNode{Name: "vn-1"},
+		StartTimestamp: timestamppb.New(start),
+		EndTimestamp:   timestamppb.New(end),
+	})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if resp.Price != 0.2 {
+		t.Errorf("price: want 0.2 (0.1×2h), got %f", resp.Price)
+	}
+}
+
 // -----------------------------------------------------------------------------
 // PricingPodPrice
 // -----------------------------------------------------------------------------
@@ -161,6 +197,26 @@ func TestPricingPodPrice_RejectsEmptyPod(t *testing.T) {
 	_, err := client.PricingPodPrice(context.Background(), &protos.PricingPodPriceRequest{})
 	if status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("want InvalidArgument, got %v", err)
+	}
+}
+
+func TestPricingPodPrice_AcceptsPodBytesOnly(t *testing.T) {
+	// CA >= 1.35 sends only the pod_bytes peer field (no typed Pod) —
+	// rejecting that shape would break its pricing loop.
+	client := newRunningServer(t, &fakeLocalAPI{})
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "ca135"}}
+	podBytes, err := pod.Marshal()
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	resp, err := client.PricingPodPrice(context.Background(), &protos.PricingPodPriceRequest{
+		PodBytes: podBytes,
+	})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if resp.Price != 0 {
+		t.Errorf("price: want 0, got %f", resp.Price)
 	}
 }
 

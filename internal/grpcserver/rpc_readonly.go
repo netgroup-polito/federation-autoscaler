@@ -148,14 +148,31 @@ func (s *Server) NodeGroupTemplateNodeInfo(ctx context.Context, req *protos.Node
 			return nil, status.Errorf(codes.Internal,
 				"buildNodeTemplate returned nil for node group %q", ng.ID)
 		}
-		// CA's externalgrpc provider in cluster-autoscaler 1.32 / 1.33 /
-		// 1.34 expects the response to carry a structured Node (proto
-		// field 1, name `nodeInfo`), not a serialized-bytes blob.
-		// Returning a nil NodeInfo trips a known crash deep in CA's
-		// nodeinfosprovider (panics dereferencing the resulting nil
-		// framework.NodeInfo), so this code path must always set the
-		// field.
-		return &protos.NodeGroupTemplateNodeInfoResponse{NodeInfo: node}, nil
+		// The template's liqo.io/remote-cluster-id label must carry the
+		// provider's LIQO cluster ID; buildNodeTemplate falls back to the
+		// Broker-facing ID when the Liqo-specific one is missing, which
+		// silently breaks scale-up in divergent-ID deployments (the label
+		// no longer matches the affinity Liqo's offloading webhook stamps
+		// on pods). An advertisement without its Liqo ID is upstream data
+		// loss — log it loudly instead of failing quietly.
+		if ng.ProviderLiqoClusterID == "" && ng.ProviderClusterID != "" {
+			s.log.Info("node group advertisement is missing the provider Liqo cluster ID; "+
+				"falling back to the Broker-facing ID for the remote-cluster-id template label",
+				"nodeGroup", ng.ID, "providerClusterId", ng.ProviderClusterID)
+		}
+		// Wire compatibility spans two CA proto generations:
+		// - cluster-autoscaler 1.32 / 1.33 / 1.34 read the structured
+		//   Node (proto field 1, name `nodeInfo`) and cannot parse bytes;
+		// - cluster-autoscaler >= 1.35 reads only the `nodeBytes` peer
+		//   field (proto field 2) and treats a nil NodeInfo from it as
+		//   "no template", which panics deep in CA's nodeinfosprovider.
+		// Filling both lets one server serve either CA generation.
+		nodeBytes, err := node.Marshal()
+		if err != nil {
+			return nil, status.Errorf(codes.Internal,
+				"marshal template node for %q: %v", ng.ID, err)
+		}
+		return &protos.NodeGroupTemplateNodeInfoResponse{NodeInfo: node, NodeBytes: nodeBytes}, nil
 	}
 	return nil, status.Errorf(codes.NotFound, "node group %q not found", req.Id)
 }

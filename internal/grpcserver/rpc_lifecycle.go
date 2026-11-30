@@ -77,9 +77,19 @@ func (s *Server) PricingNodePrice(ctx context.Context, req *protos.PricingNodePr
 	if err != nil {
 		return nil, err
 	}
-	// v1.32 / 1.33 / 1.34 externalgrpc proto uses StartTime/EndTime
-	// (metav1.Time), not StartTimestamp/EndTimestamp (timestamppb).
-	hours := windowHours(timeFromMetaV1(req.StartTime), timeFromMetaV1(req.EndTime))
+	// v1.32 / 1.33 / 1.34 send StartTime/EndTime (metav1.Time); CA >= 1.35
+	// sends the StartTimestamp/EndTimestamp peer fields (timestamppb).
+	// Prefer whichever pair is set; when neither is, windowHours falls
+	// back to a 1-hour window so the price math stays deterministic
+	// across CA generations.
+	start, end := timeFromMetaV1(req.StartTime), timeFromMetaV1(req.EndTime)
+	if req.StartTimestamp != nil {
+		start = req.StartTimestamp.AsTime()
+	}
+	if req.EndTimestamp != nil {
+		end = req.EndTimestamp.AsTime()
+	}
+	hours := windowHours(start, end)
 	return &protos.PricingNodePriceResponse{Price: chunkCostFloat(group) * hours}, nil
 }
 
@@ -98,7 +108,11 @@ func timeFromMetaV1(t *metav1.Time) time.Time {
 // price expander only consults pod price relatively, so any constant
 // (including 0) keeps node-group preference deterministic.
 func (s *Server) PricingPodPrice(_ context.Context, req *protos.PricingPodPriceRequest) (*protos.PricingPodPriceResponse, error) {
-	if req == nil || req.Pod == nil {
+	// CA 1.32–1.34 send a structured Pod (field 1); CA >= 1.35 sends
+	// only the pod_bytes peer field (field 4). Either shape is fine —
+	// the response is a constant — but rejecting the bytes-only shape
+	// would break CA 1.35's pricing loop, so accept both.
+	if req == nil || (req.Pod == nil && len(req.PodBytes) == 0) {
 		return nil, status.Error(codes.InvalidArgument, "pod is required")
 	}
 	return &protos.PricingPodPriceResponse{Price: 0}, nil
