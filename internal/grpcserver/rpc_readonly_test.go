@@ -373,16 +373,17 @@ func TestNodeGroupTemplateNodeInfo_BuildsAndSerializes(t *testing.T) {
 		nodeGroups: &brokerapi.NodeGroupListResponse{
 			NodeGroups: []brokerapi.NodeGroupView{
 				{
-					ID:                "p1/standard",
-					ProviderClusterID: "p1",
-					Type:              brokerv1alpha1.ChunkTypeStandard,
-					MinSize:           0,
-					MaxSize:           4,
+					ID:                    "p1/standard",
+					ProviderClusterID:     "p1",
+					ProviderLiqoClusterID: "liqo-p1",
+					Type:                  brokerv1alpha1.ChunkTypeStandard,
+					MinSize:               0,
+					MaxSize:               4,
 					ChunkResources: corev1.ResourceList{
 						corev1.ResourceCPU:    resource.MustParse("2"),
 						corev1.ResourceMemory: resource.MustParse("4Gi"),
 					},
-					Labels: map[string]string{"team": "platform"},
+					Labels: map[string]string{"team": "platform", LiqoRemoteClusterIDLabel: "wrong-id"},
 					Topology: &brokerv1alpha1.Topology{
 						Region: "eu-west-1",
 						Zone:   "eu-west-1a",
@@ -409,6 +410,14 @@ func TestNodeGroupTemplateNodeInfo_BuildsAndSerializes(t *testing.T) {
 	if got := node.Labels["team"]; got != "platform" {
 		t.Errorf("team label missing: %v", node.Labels)
 	}
+	// The remote-cluster-id label must be present: Liqo's offloading
+	// webhook stamps pods with an affinity on it, and without the label
+	// CA's NodeAffinity predicate rejects every pod for this group. It
+	// must carry the PROVIDER'S LIQO ID, which differs from the Broker-
+	// facing ProviderClusterID in this fixture (liqo-p1 vs p1).
+	if got := node.Labels[LiqoRemoteClusterIDLabel]; got != "liqo-p1" {
+		t.Errorf("remote-cluster-id label: want liqo-p1 (ProviderLiqoClusterID), got %q", got)
+	}
 	if got := node.Labels[corev1.LabelTopologyRegion]; got != "eu-west-1" {
 		t.Errorf("region label: want eu-west-1, got %q", got)
 	}
@@ -423,6 +432,21 @@ func TestNodeGroupTemplateNodeInfo_BuildsAndSerializes(t *testing.T) {
 	}
 	if !strings.HasPrefix(node.Spec.ProviderID, "liqo://") {
 		t.Errorf("providerID: want liqo://… prefix, got %q", node.Spec.ProviderID)
+	}
+	// CA >= 1.35 reads only the nodeBytes peer field; a nil there
+	// panics in its nodeinfosprovider. Both fields must be filled.
+	if len(resp.NodeBytes) == 0 {
+		t.Fatal("NodeBytes is empty")
+	}
+	decoded := &corev1.Node{}
+	if err := decoded.Unmarshal(resp.NodeBytes); err != nil {
+		t.Fatalf("NodeBytes unmarshal: %v", err)
+	}
+	if got := decoded.Labels[LiqoRemoteClusterIDLabel]; got != "liqo-p1" {
+		t.Errorf("NodeBytes remote-cluster-id: want liqo-p1, got %q", got)
+	}
+	if decoded.Name != node.Name || decoded.Status.Allocatable.Cpu().Cmp(*node.Status.Allocatable.Cpu()) != 0 {
+		t.Errorf("NodeBytes round-trip mismatch: %v vs %v", decoded.Name, node.Name)
 	}
 }
 

@@ -38,6 +38,17 @@ const (
 
 	LiqoNotAllowedTaintKey    = "virtual-node.liqo.io/not-allowed"
 	LiqoNotAllowedTaintEffect = corev1.TaintEffectNoExecute
+
+	// LiqoRemoteClusterIDLabel is the label Liqo stamps on every virtual
+	// node it materialises, carrying the provider's Liqo cluster ID.
+	// Liqo's offloading mutating webhook adds a node affinity on exactly
+	// this label to every pod created in an offloaded namespace, so a
+	// template without it fails CA's NodeAffinity predicate and the group
+	// never scales up ("No expansion options" forever).
+	// Keep in sync with liqoRemoteClusterIDLabel in
+	// internal/agent/consumer/instructions/liqo.go — both must match
+	// liqo/pkg/consts.RemoteClusterID or affinity matching breaks again.
+	LiqoRemoteClusterIDLabel = "liqo.io/remote-cluster-id"
 )
 
 // buildNodeTemplate constructs a v1.Node Cluster Autoscaler can use as
@@ -87,7 +98,27 @@ func buildNodeTemplate(group *brokerapi.NodeGroupView) *corev1.Node {
 		corev1.LabelInstanceTypeStable: "liqo-virtual",
 		LiqoNodeTypeLabel:              LiqoNodeTypeValue,
 	}
+	// The remote-cluster-id label must match the node affinity Liqo's
+	// webhook stamps on pods in offloaded namespaces. Liqo uses the
+	// provider's Liqo cluster ID; fall back to the broker-side cluster ID
+	// when the Liqo-specific one is absent (single-Liqo-ID deployments).
+	// A wrong label silently breaks scale-up (CA's NodeAffinity predicate
+	// rejects every pod), so the caller logs loudly when the fallback
+	// fires — an advertisement missing its Liqo ID means upstream data
+	// loss. The authoritative Liqo ID also wins over any group label
+	// with the same key: a provider-advertised remote-cluster-id must
+	// never override the value Liqo actually stamps on its nodes.
+	if group.ProviderLiqoClusterID != "" {
+		defaults[LiqoRemoteClusterIDLabel] = group.ProviderLiqoClusterID
+	} else if group.ProviderClusterID != "" {
+		defaults[LiqoRemoteClusterIDLabel] = group.ProviderClusterID
+	}
 	labels := mergeLabels(mergeLabels(defaults, group.Labels), topologyLabels(group))
+	// Re-stamp the authoritative value after the merge so group labels
+	// cannot shadow it (mergeLabels is last-wins).
+	if v, ok := defaults[LiqoRemoteClusterIDLabel]; ok {
+		labels[LiqoRemoteClusterIDLabel] = v
+	}
 
 	// Capacity / Allocatable must contain at least cpu+memory+pods or
 	// CA's scheduler-simulator will refuse to fit anything onto the

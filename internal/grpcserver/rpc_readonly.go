@@ -155,10 +155,21 @@ func (s *Server) NodeGroupTemplateNodeInfo(ctx context.Context, req *protos.Node
 		// no longer matches the affinity Liqo's offloading webhook stamps
 		// on pods). An advertisement without its Liqo ID is upstream data
 		// loss — log it loudly instead of failing quietly.
-		if ng.ProviderLiqoClusterID == "" && ng.ProviderClusterID != "" {
-			s.log.Info("node group advertisement is missing the provider Liqo cluster ID; "+
-				"falling back to the Broker-facing ID for the remote-cluster-id template label",
-				"nodeGroup", ng.ID, "providerClusterId", ng.ProviderClusterID)
+		if ng.ProviderLiqoClusterID == "" {
+			if ng.ProviderClusterID != "" {
+				s.log.Info("node group advertisement is missing the provider Liqo cluster ID; "+
+					"falling back to the Broker-facing ID for the remote-cluster-id template label",
+					"nodeGroup", ng.ID, "providerClusterId", ng.ProviderClusterID)
+			} else {
+				// Both IDs empty: the template ships without the
+				// remote-cluster-id label, which fails CA's NodeAffinity
+				// predicate for every offloaded pod. Unreachable via the
+				// broker today (advertisements are validated), but the
+				// failure is silent — say so instead of failing quietly.
+				s.log.Info("node group advertisement has neither provider Liqo nor Broker cluster ID; "+
+					"the template node will lack the remote-cluster-id label and offloaded pods will not fit it",
+					"nodeGroup", ng.ID)
+			}
 		}
 		// Wire compatibility spans two CA proto generations:
 		// - cluster-autoscaler 1.32 / 1.33 / 1.34 read the structured
