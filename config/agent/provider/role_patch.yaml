@@ -14,6 +14,9 @@
 # 5. Append --catalog-addr from agent-config (key catalogAddr). When set, the
 #    agent writes this provider's own offer to that Redis catalog after every
 #    accepted advertisement; empty (the default) writes nothing.
+# 6. Append --provider-name and --region-id from agent-config (keys providerName
+#    and regionId). They go into this provider's offer; the name is required
+#    when --catalog-addr is set, so the agent does not start without it.
 - op: add
   path: /spec/template/spec/containers/0/args/-
   value: --mock-eco-url=$(MOCK_ECO_URL)
@@ -103,6 +106,31 @@
 - op: add
   path: /spec/template/spec/containers/0/args/-
   value: --catalog-addr=$(CATALOG_ADDR)
+# Provider name and region for the offer, from agent-config (keys providerName
+# and regionId). The agent refuses to start when catalogAddr is set and the
+# name is empty.
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value:
+    name: PROVIDER_NAME
+    valueFrom:
+      configMapKeyRef:
+        name: agent-config
+        key: providerName
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value:
+    name: REGION_ID
+    valueFrom:
+      configMapKeyRef:
+        name: agent-config
+        key: regionId
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --provider-name=$(PROVIDER_NAME)
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --region-id=$(REGION_ID)
 # Local AI for the console's offer panel (an offer written in plain words
 # becomes the settings), from agent-config. An empty ollamaUrl leaves
 # --ollama-url empty: the panel then reads the text with fixed patterns.

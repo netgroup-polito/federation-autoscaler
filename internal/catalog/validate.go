@@ -19,6 +19,9 @@ package catalog
 import (
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,6 +80,75 @@ func checkValidity(o Offer) error {
 	if o.ValiditySeconds < 0 || o.ValiditySeconds > MaxValiditySeconds {
 		return fmt.Errorf("%w: validitySeconds %d is outside 0..%d",
 			ErrInvalidOffer, o.ValiditySeconds, MaxValiditySeconds)
+	}
+	return nil
+}
+
+// checkFields checks the fields of the regional offer: the required
+// bookingEndpoint, provider and serviceType, the price currency and
+// billing period, and the capacity levels.
+func checkFields(o Offer) error {
+	if err := checkBookingEndpoint(o.BookingEndpoint); err != nil {
+		return err
+	}
+	if strings.TrimSpace(o.Provider) == "" {
+		return fmt.Errorf("%w: provider is required", ErrInvalidOffer)
+	}
+	if !slices.Contains(ServiceTypes, o.ServiceType) {
+		return fmt.Errorf("%w: serviceType %q is not one of %v",
+			ErrInvalidOffer, o.ServiceType, ServiceTypes)
+	}
+	if err := checkPrices(o); err != nil {
+		return err
+	}
+	return checkCapacity(o)
+}
+
+// checkBookingEndpoint requires an https URL with a host and a port.
+// An empty endpoint has no scheme, so it is rejected too.
+func checkBookingEndpoint(endpoint string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Port() == "" {
+		return fmt.Errorf("%w: bookingEndpoint %q must be https://host:port",
+			ErrInvalidOffer, endpoint)
+	}
+	return nil
+}
+
+// currencyRE matches an ISO 4217 code: three upper-case letters.
+var currencyRE = regexp.MustCompile(`^[A-Z]{3}$`)
+
+// checkPrices requires Currency and BillingPeriod when UnitPrices is set.
+// Without prices both may be empty.
+func checkPrices(o Offer) error {
+	if len(o.UnitPrices) == 0 {
+		return nil
+	}
+	if !currencyRE.MatchString(o.Currency) {
+		return fmt.Errorf("%w: currency %q must be three upper-case letters",
+			ErrInvalidOffer, o.Currency)
+	}
+	if o.BillingPeriod != BillingPeriodHour {
+		return fmt.Errorf("%w: billingPeriod %q must be %q",
+			ErrInvalidOffer, o.BillingPeriod, BillingPeriodHour)
+	}
+	return nil
+}
+
+// checkCapacity requires Available, CapacityLevels or both, and every
+// level to be high, medium or low.
+func checkCapacity(o Offer) error {
+	if len(o.Available) == 0 && len(o.CapacityLevels) == 0 {
+		return fmt.Errorf("%w: an offer needs available, capacityLevels or both",
+			ErrInvalidOffer)
+	}
+	for res, level := range o.CapacityLevels {
+		switch level {
+		case CapacityHigh, CapacityMedium, CapacityLow:
+		default:
+			return fmt.Errorf("%w: capacityLevels[%s] %q is not high, medium or low",
+				ErrInvalidOffer, res, level)
+		}
 	}
 	return nil
 }

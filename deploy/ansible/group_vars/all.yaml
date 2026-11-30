@@ -195,18 +195,19 @@ kubeconfig_dir: "{{ lookup('env', 'HOME') }}/.kube"
 # -----------------------------------------------------------------------------
 
 # When true, the central deploy also runs a plain Redis (no TLS, no accounts;
-# demo only) and points the broker at it with --catalog-addr. Off by default so
+# demo only) and each provider writes its own offer to it. Off by default so
 # existing deploys are unchanged.
 fa_catalog: false
 
 # NodePort of the catalog Redis on the central host.
 fa_catalog_node_port: 30379
 
-# Address the consumer clusters (and the providers, with fa_catalog_provider_write)
-# use to reach the catalog Redis.
+# Address the consumer and provider clusters use to reach the catalog Redis.
 fa_catalog_addr: "{{ broker_address }}:{{ fa_catalog_node_port }}"
 
-# When true (and fa_catalog is true), each provider writes its own offer to the
-# catalog Redis and the broker stops writing offers (--catalog-write=false).
-# Off by default: the broker writes the offers, exactly as before.
-fa_catalog_provider_write: false
+# Name and region written into each provider's offer when fa_catalog is true.
+# Set them per provider host in the inventory (the name is the company, e.g.
+# "Telco A"; the region e.g. "piemonte"). The name is required with fa_catalog:
+# the fa_provider role stops before deploying anything when it is empty.
+fa_provider_name: ""
+fa_region_id: "default"

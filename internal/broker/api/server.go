@@ -29,7 +29,6 @@ import (
 
 	"github.com/netgroup-polito/federation-autoscaler/internal/broker/chunk"
 	"github.com/netgroup-polito/federation-autoscaler/internal/broker/sites"
-	"github.com/netgroup-polito/federation-autoscaler/internal/catalog"
 )
 
 // Server is the Broker's REST surface (docs/design.md §7.3). It wires every
@@ -51,12 +50,6 @@ type Server struct {
 	// justEnforced hides the cache's stale copy of an instruction whose
 	// result was just recorded (see staleEnforced).
 	justEnforced *staleEnforced
-	// catalog, when non-nil, receives one offer per accepted advertisement.
-	// Nil means the catalog is off.
-	catalog catalog.Writer
-	// catalogWriteDisabled, when true, makes publishOffer write nothing (the
-	// providers write their own offers).
-	catalogWriteDisabled bool
 	// sites, when non-nil (region orchestrator, --site-label), places every
 	// booking on one edge site; siteMu serialises the pick with the create so
 	// two bookings never count the same free room.
@@ -98,15 +91,6 @@ type ServerOptions struct {
 	// default.
 	ReservationTimeout time.Duration
 
-	// Catalog is the optional offer catalog writer. When nil the catalog is
-	// off and the broker behaves exactly as before.
-	Catalog catalog.Writer
-
-	// CatalogWriteDisabled stops the Server writing offers even when Catalog is
-	// set (--catalog-write=false, used when the providers write their own
-	// offers). The zero value means the Server writes, as before.
-	CatalogWriteDisabled bool
-
 	// NoDefaultExpiry makes a booking without its own duration permanent
 	// (--reservation-timeout=0, set by the region orchestrator overlay). The
 	// zero value keeps ReservationTimeout as the default deadline.
@@ -143,16 +127,14 @@ func NewServer(opts ServerOptions) *Server {
 		resvTimeout = 0 // a booking without its own duration never expires
 	}
 	return &Server{
-		log:                  log,
-		client:               opts.Client,
-		namespace:            opts.Namespace,
-		sizer:                sizer,
-		consumers:            NewConsumerRegistry(),
-		reservationTimeout:   resvTimeout,
-		justEnforced:         newStaleEnforced(),
-		catalog:              opts.Catalog,
-		catalogWriteDisabled: opts.CatalogWriteDisabled,
-		sites:                opts.Sites,
+		log:                log,
+		client:             opts.Client,
+		namespace:          opts.Namespace,
+		sizer:              sizer,
+		consumers:          NewConsumerRegistry(),
+		reservationTimeout: resvTimeout,
+		justEnforced:       newStaleEnforced(),
+		sites:              opts.Sites,
 	}
 }
 

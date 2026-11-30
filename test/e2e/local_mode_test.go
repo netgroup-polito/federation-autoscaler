@@ -78,7 +78,10 @@ var _ = Describe("local mode: the consumer decides from the Redis catalog the pr
 
 		for i, p := range providers {
 			By(fmt.Sprintf("[provider-%d] writing its own offer to %s", i+1, catalogAddr))
-			Expect(patchAgentConfig(ctx, p, map[string]string{"catalogAddr": catalogAddr})).To(Succeed())
+			Expect(patchAgentConfig(ctx, p, map[string]string{
+				"catalogAddr":  catalogAddr,
+				"providerName": fmt.Sprintf("provider-%d", i+1),
+			})).To(Succeed())
 			Expect(bootstrap.RolloutRestart(ctx, p, bootstrap.BrokerNamespace, "agent")).To(Succeed())
 		}
 		By("[consumer-1] deciding locally from the catalog")
@@ -102,7 +105,7 @@ var _ = Describe("local mode: the consumer decides from the Redis catalog the pr
 		_ = patchAgentConfig(ctx, consumer, map[string]string{"brainMode": "central", "catalogAddr": ""})
 		_ = bootstrap.RolloutRestart(ctx, consumer, bootstrap.BrokerNamespace, "agent")
 		for _, p := range providers {
-			_ = patchAgentConfig(ctx, p, map[string]string{"catalogAddr": ""})
+			_ = patchAgentConfig(ctx, p, map[string]string{"catalogAddr": "", "providerName": ""})
 			_ = bootstrap.RolloutRestart(ctx, p, bootstrap.BrokerNamespace, "agent")
 		}
 	})

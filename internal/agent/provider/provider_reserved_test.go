@@ -115,6 +115,9 @@ func TestRun_PollReportedReservedChangeRewritesTheOffer(t *testing.T) {
 	opts.Client = c
 	opts.LocalClient = clientfake.NewClientBuilder().WithScheme(scheme).WithObjects(node).Build()
 	opts.Catalog = mem
+	// The catalog rejects an offer without these two.
+	opts.ProviderName = "Telco A"
+	opts.BookingEndpoint = "https://broker.example:8443"
 	opts.AdvertisementInterval = time.Hour
 
 	ctx, cancel := context.WithCancel(context.Background())

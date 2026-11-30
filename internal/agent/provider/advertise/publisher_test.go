@@ -645,7 +645,7 @@ func (w *failingWriter) DeleteOffer(context.Context, string, string) error {
 
 // catalogPublisher builds a Publisher on one 8 cpu / 16Gi node whose fake
 // Broker answers resp, writing offers to w.
-func catalogPublisher(t *testing.T, resp brokerapi.AdvertisementResponse, w catalog.Writer, onResult func(bool)) (*Publisher, *fakeBroker) {
+func catalogPublisher(t *testing.T, resp brokerapi.AdvertisementResponse, w catalog.Writer, onResult func(bool), tweaks ...func(*Options)) (*Publisher, *fakeBroker) {
 	t.Helper()
 	fb := newFakeBroker(t)
 	fb.respond = func() (int, brokerapi.AdvertisementResponse) {
@@ -655,7 +655,7 @@ func catalogPublisher(t *testing.T, resp brokerapi.AdvertisementResponse, w cata
 		corev1.ResourceCPU:    resource.MustParse("8"),
 		corev1.ResourceMemory: resource.MustParse("16Gi"),
 	})
-	p, err := New(Options{
+	opts := Options{
 		Client:          fb.buildClient(t),
 		LocalClient:     newFakeKubeClient(node),
 		ClusterID:       "provider-int",
@@ -663,7 +663,13 @@ func catalogPublisher(t *testing.T, resp brokerapi.AdvertisementResponse, w cata
 		Interval:        time.Hour,
 		Catalog:         w,
 		OnPublishResult: onResult,
-	})
+		ProviderName:    "Telco A",
+		BookingEndpoint: "https://broker.example:8443",
+	}
+	for _, tweak := range tweaks {
+		tweak(&opts)
+	}
+	p, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -694,8 +700,68 @@ func TestPublisher_WritesItsOwnOffer(t *testing.T) {
 	// 8 cpu / 16Gi advertised minus 2 reserved chunks of 2 cpu / 4Gi each.
 	offerWantQty(t, got.Available, corev1.ResourceCPU, "4")
 	offerWantQty(t, got.Available, corev1.ResourceMemory, "8Gi")
+
+	// Fields only the provider agent fills.
+	if got.BookingEndpoint != "https://broker.example:8443" {
+		t.Errorf("BookingEndpoint = %q", got.BookingEndpoint)
+	}
+	if got.Provider != "Telco A" {
+		t.Errorf("Provider = %q", got.Provider)
+	}
+	if got.ServiceType != catalog.ServiceTypeLiqoVirtualNode {
+		t.Errorf("ServiceType = %q", got.ServiceType)
+	}
+	// No price file, so no currency and no billing period.
+	if got.Currency != "" || got.BillingPeriod != "" {
+		t.Errorf("Currency/BillingPeriod = %q/%q, want both empty without prices",
+			got.Currency, got.BillingPeriod)
+	}
+	// Free 4 of 8 cpu and 8Gi of 16Gi: exactly 50 %, which is medium.
+	for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
+		if got.CapacityLevels[name] != catalog.CapacityMedium {
+			t.Errorf("CapacityLevels[%s] = %q, want %q",
+				name, got.CapacityLevels[name], catalog.CapacityMedium)
+		}
+	}
+}
+func TestPublisher_RegionIDIsTheOfferSiteID(t *testing.T) {
+	mem := catalog.NewMemoryCatalog()
+	p, _ := catalogPublisher(t, brokerapi.AdvertisementResponse{Accepted: true}, mem, nil,
+		func(o *Options) { o.RegionID = "piemonte" })
+
+	p.publishOnce(context.Background())
+
+	if _, err := mem.GetOffer(context.Background(), "provider-int", "piemonte"); err != nil {
+		t.Fatalf("GetOffer under the region ID: %v", err)
+	}
+	if _, err := mem.GetOffer(context.Background(), "provider-int", "default"); err == nil {
+		t.Error("an offer was also written under the default site ID")
+	}
 }
 
+func TestPublisher_PricesCarryCurrencyAndBillingPeriod(t *testing.T) {
+	priceFile := filepath.Join(t.TempDir(), "prices.json")
+	if err := os.WriteFile(priceFile, []byte(`{"cpu":"0.03"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mem := catalog.NewMemoryCatalog()
+	p, _ := catalogPublisher(t, brokerapi.AdvertisementResponse{Accepted: true}, mem, nil,
+		func(o *Options) { o.PriceFile = priceFile })
+
+	p.publishOnce(context.Background())
+
+	got, err := mem.GetOffer(context.Background(), "provider-int", "default")
+	if err != nil {
+		t.Fatalf("GetOffer: %v", err)
+	}
+	if len(got.UnitPrices) == 0 {
+		t.Fatal("UnitPrices empty: the price file was not read")
+	}
+	if got.Currency != "EUR" || got.BillingPeriod != catalog.BillingPeriodHour {
+		t.Errorf("Currency/BillingPeriod = %q/%q, want EUR/hour",
+			got.Currency, got.BillingPeriod)
+	}
+}
 func TestPublisher_FailingCatalogDoesNotStopTheLoop(t *testing.T) {
 	w := &failingWriter{}
 	var seen []bool

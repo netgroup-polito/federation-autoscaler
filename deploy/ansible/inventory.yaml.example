@@ -12,6 +12,12 @@
 #                 in this inventory (the Liqo network plane requires it).
 #   service_cidr  Service CIDR for k3s. Same non-overlap rule.
 #
+# Per-provider vars when fa_catalog is true (each provider writes its own offer):
+#   fa_provider_name  The provider's name in its offer (the company). Required:
+#                     the fa_provider role stops early when it is empty.
+#   fa_region_id      The region it offers capacity in; one offer per provider
+#                     per region. Defaults to "default".
+#
 # Location for the eco/latency strategies is AUTO-DISCOVERED from each cluster's
 # node IP (mock-geo maps the IP → region + coordinates). Nothing to set for the
 # common case. To STEER the demo (place clusters in distinct cities so the
@@ -56,11 +62,15 @@ all:
           cluster_id: provider-1
           pod_cidr: 10.61.0.0/16
           service_cidr: 10.161.0.0/16
+          fa_provider_name: "Telco A"
+          fa_region_id: piemonte
         fa-provider-2:
           ansible_host: 10.0.0.13     # <-- replace
           cluster_id: provider-2
           pod_cidr: 10.71.0.0/16
           service_cidr: 10.171.0.0/16
+          fa_provider_name: "Telco B"
+          fa_region_id: puglia
           # M3 (optional): run this provider as a region orchestrator, the
           # broker's logic for its own region in its own cluster. Point a
           # consumer at it with fa_broker_url: "https://10.0.0.13:30443".

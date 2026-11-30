@@ -34,7 +34,6 @@ import (
 
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
-	"github.com/redis/go-redis/v9"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -45,7 +44,6 @@ import (
 	brokerv1alpha1 "github.com/netgroup-polito/federation-autoscaler/api/broker/v1alpha1"
 	brokerapi "github.com/netgroup-polito/federation-autoscaler/internal/broker/api"
 	"github.com/netgroup-polito/federation-autoscaler/internal/broker/sites"
-	"github.com/netgroup-polito/federation-autoscaler/internal/catalog"
 	autoscalingcontroller "github.com/netgroup-polito/federation-autoscaler/internal/controller/autoscaling"
 	brokercontroller "github.com/netgroup-polito/federation-autoscaler/internal/controller/broker"
 	fedmanager "github.com/netgroup-polito/federation-autoscaler/internal/manager"
@@ -78,8 +76,6 @@ func main() {
 		reservationTimeout   time.Duration
 		gkResyncInterval     time.Duration
 		dashboardBindAddress string
-		catalogAddr          string
-		catalogWrite         bool
 		siteLabel            string
 		latencyTable         string
 	)
@@ -109,9 +105,6 @@ func main() {
 			"terminal-reservation GC requeue.")
 	flag.StringVar(&dashboardBindAddress, "dashboard-bind-address", ":9444",
 		"host:port for the read-only, plain-HTTP broker dashboard listener (no mTLS). Empty disables it.")
-	flag.StringVar(&catalogAddr, "catalog-addr", "",
-		"host:port of the Redis offer catalog. Empty (default) disables the catalog: "+
-			"each accepted advertisement is then not written as an offer.")
 	flag.StringVar(&siteLabel, "site-label", "",
 		"Region orchestrator (M3): the node label naming each node's edge site. When set, every "+
 			"booking is placed on one edge site with enough room (refused with 409 otherwise) and the "+
@@ -121,9 +114,6 @@ func main() {
 			"one-way ms}} giving the delay from each consumer's network node to each site. A booking "+
 			"that names its consumerNetworkNode is checked against it (twice the one-way delay against "+
 			"maxLatencyMs), else from coordinates. A file that does not exist means no table.")
-	flag.BoolVar(&catalogWrite, "catalog-write", true,
-		"Whether the broker writes the offer of each accepted advertisement to the catalog "+
-			"(needs --catalog-addr). Set false when the providers write their own offers.")
 
 	flag.Parse()
 
@@ -169,19 +159,6 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "ReservationInstruction")
 		os.Exit(1)
 	}
-	// The offer catalog is optional: without --catalog-addr the broker behaves
-	// exactly as before.
-	var catalogWriter catalog.Writer
-	if catalogAddr != "" {
-		rdb := redis.NewClient(&redis.Options{
-			Addr:         catalogAddr,
-			DialTimeout:  2 * time.Second,
-			ReadTimeout:  2 * time.Second,
-			WriteTimeout: 2 * time.Second,
-		})
-		catalogWriter = catalog.NewRedisCatalog(rdb)
-		setupLog.Info("offer catalog enabled", "addr", catalogAddr, "write", catalogWrite)
-	}
 
 	// Region orchestrator (M3): place each booking on one edge site and pin
 	// the consumer's slice to it. Off unless --site-label is set.
@@ -219,14 +196,12 @@ func main() {
 			KeyFile:      apiTLSKeyFile,
 			ClientCAFile: apiTLSClientCAFile,
 		},
-		ShutdownTimeout:      apiShutdownTimeout,
-		Client:               mgr.GetClient(),
-		Namespace:            apiNamespace,
-		ReservationTimeout:   reservationTimeout,
-		Catalog:              catalogWriter,
-		CatalogWriteDisabled: !catalogWrite,
-		Sites:                sitePicker,
-		NoDefaultExpiry:      reservationTimeout == 0,
+		ShutdownTimeout:    apiShutdownTimeout,
+		Client:             mgr.GetClient(),
+		Namespace:          apiNamespace,
+		ReservationTimeout: reservationTimeout,
+		Sites:              sitePicker,
+		NoDefaultExpiry:    reservationTimeout == 0,
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to build broker api server")

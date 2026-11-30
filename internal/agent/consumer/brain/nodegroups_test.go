@@ -32,11 +32,16 @@ import (
 // siteOffer builds an offer with cpu cores and memory GiB free at one site.
 func siteOffer(provider, site string, cpu, memGi int64) catalog.Offer {
 	return catalog.Offer{
-		SchemaVersion: 1,
-		ProviderID:    provider,
-		LiqoClusterID: "liqo-" + provider,
-		SiteID:        site,
-		Location:      catalog.Location{City: site},
+		SchemaVersion:   1,
+		ProviderID:      provider,
+		LiqoClusterID:   "liqo-" + provider,
+		SiteID:          site,
+		BookingEndpoint: "https://" + provider + ".example:8443",
+		Provider:        provider,
+		ServiceType:     catalog.ServiceTypeLiqoVirtualNode,
+		Currency:        "EUR",
+		BillingPeriod:   catalog.BillingPeriodHour,
+		Location:        catalog.Location{City: site},
 		Available: corev1.ResourceList{
 			corev1.ResourceCPU:    *resource.NewQuantity(cpu, resource.DecimalSI),
 			corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dGi", memGi)),

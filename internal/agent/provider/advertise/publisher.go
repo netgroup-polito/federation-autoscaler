@@ -148,6 +148,20 @@ type Options struct {
 	// accepted advertisement (best effort: a failed write is logged and never
 	// stops the loop). Nil means this provider writes no offer.
 	Catalog catalog.Writer
+
+	// ProviderName is the provider's name (the company), written as the
+	// offer's provider. The catalog requires it, so the agent refuses to
+	// start without it when it writes offers (see cmd/agent).
+	ProviderName string
+
+	// RegionID is the region this provider offers capacity in, written as
+	// the offer's siteId. It must stay the same across updates so consumers
+	// recognise the offer. Empty keeps the default site ID.
+	RegionID string
+
+	// BookingEndpoint is where a consumer books this provider's offer
+	// ("https://host:port"). The agent passes its --broker-url.
+	BookingEndpoint string
 }
 
 // Publisher drives the 30 s advertisement loop. A single Run goroutine
@@ -155,24 +169,27 @@ type Options struct {
 // invariant of agent Deployments, Publisher is NOT safe for concurrent
 // invocation.
 type Publisher struct {
-	client        *agentclient.Client
-	localClient   ctrlclient.Client
-	clusterID     string
-	liqoClusterID string
-	priceFile     string
-	capacityFile  string
-	renewableFile string
-	nodeName      string
-	advertisedIP  string
-	mockEcoURL    string
-	mockGeoURL    string
-	probeUDPPort  int
-	ecoClient     *eco.Client
-	geoClient     *geo.Client
-	interval      time.Duration
-	log           logr.Logger
-	onResult      func(success bool)
-	catalog       catalog.Writer
+	client          *agentclient.Client
+	localClient     ctrlclient.Client
+	clusterID       string
+	liqoClusterID   string
+	priceFile       string
+	capacityFile    string
+	renewableFile   string
+	nodeName        string
+	advertisedIP    string
+	mockEcoURL      string
+	mockGeoURL      string
+	probeUDPPort    int
+	ecoClient       *eco.Client
+	geoClient       *geo.Client
+	interval        time.Duration
+	log             logr.Logger
+	onResult        func(success bool)
+	catalog         catalog.Writer
+	providerName    string
+	regionID        string
+	bookingEndpoint string
 
 	// Rewrite of the offer when the reserved chunk count changes (NotifyReserved).
 	mu           sync.Mutex
@@ -205,25 +222,28 @@ func New(opts Options) (*Publisher, error) {
 		interval = DefaultInterval
 	}
 	return &Publisher{
-		client:        opts.Client,
-		localClient:   opts.LocalClient,
-		clusterID:     opts.ClusterID,
-		liqoClusterID: opts.LiqoClusterID,
-		priceFile:     opts.PriceFile,
-		capacityFile:  opts.CapacityFile,
-		renewableFile: opts.RenewableFile,
-		nodeName:      opts.NodeName,
-		advertisedIP:  opts.AdvertisedIP,
-		mockEcoURL:    opts.MockEcoURL,
-		mockGeoURL:    opts.MockGeoURL,
-		probeUDPPort:  opts.ProbeUDPPort,
-		ecoClient:     eco.NewClientWithTTL(opts.EcoCacheTTL),
-		geoClient:     geo.NewClient(),
-		interval:      interval,
-		log:           logger,
-		onResult:      opts.OnPublishResult,
-		catalog:       opts.Catalog,
-		reservedCh:    make(chan struct{}, 1),
+		client:          opts.Client,
+		localClient:     opts.LocalClient,
+		clusterID:       opts.ClusterID,
+		liqoClusterID:   opts.LiqoClusterID,
+		priceFile:       opts.PriceFile,
+		capacityFile:    opts.CapacityFile,
+		renewableFile:   opts.RenewableFile,
+		nodeName:        opts.NodeName,
+		advertisedIP:    opts.AdvertisedIP,
+		mockEcoURL:      opts.MockEcoURL,
+		mockGeoURL:      opts.MockGeoURL,
+		probeUDPPort:    opts.ProbeUDPPort,
+		ecoClient:       eco.NewClientWithTTL(opts.EcoCacheTTL),
+		geoClient:       geo.NewClient(),
+		interval:        interval,
+		log:             logger,
+		onResult:        opts.OnPublishResult,
+		catalog:         opts.Catalog,
+		providerName:    opts.ProviderName,
+		regionID:        opts.RegionID,
+		bookingEndpoint: opts.BookingEndpoint,
+		reservedCh:      make(chan struct{}, 1),
 	}, nil
 }
 
@@ -330,6 +350,9 @@ func (p *Publisher) publishOnce(ctx context.Context) {
 // catalogWriteTimeout bounds one catalog write, so an unreachable catalog
 // cannot hold up the advertisement loop.
 const catalogWriteTimeout = 2 * time.Second
+
+// offerCurrency is the currency of the unit prices this agent writes.
+const offerCurrency = "EUR"
 
 // applyCapacityScaling caps each allocatable resource to the operator's
 // configured percentage or fixed amount and returns
@@ -636,6 +659,19 @@ func (p *Publisher) writeOffer(ctx context.Context, req *brokerapi.Advertisement
 	ctx, cancel := context.WithTimeout(ctx, catalogWriteTimeout)
 	defer cancel()
 	offer := brokerapi.OfferFromAdvertisement(req, reserved, chunkRes, time.Now())
+	// The shared builder fills what the broker also knows; the fields
+	// below only the provider agent knows.
+	offer.BookingEndpoint = p.bookingEndpoint
+	offer.Provider = p.providerName
+	offer.ServiceType = catalog.ServiceTypeLiqoVirtualNode
+	if p.regionID != "" {
+		offer.SiteID = p.regionID
+	}
+	if len(offer.UnitPrices) > 0 {
+		offer.Currency = offerCurrency
+		offer.BillingPeriod = catalog.BillingPeriodHour
+	}
+	offer.CapacityLevels = capacityLevels(offer.Available, req.Resources)
 	if err := p.catalog.UpsertOffer(ctx, offer); err != nil {
 		p.log.Info("catalog write failed (will retry)", "err", err.Error())
 		return

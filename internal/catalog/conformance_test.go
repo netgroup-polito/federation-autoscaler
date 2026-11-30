@@ -213,6 +213,73 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 			Expect(got.ValiditySeconds).To(Equal(c.validity))
 		})
 	}
+	It("accepts an offer with all regional fields and reads them back unchanged", func() {
+		want := sampleOffer("fibercop", "asti")
+		Expect(b.w.UpsertOffer(ctx, want)).To(Succeed())
+
+		got, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.BookingEndpoint).To(Equal(want.BookingEndpoint))
+		Expect(got.Provider).To(Equal(want.Provider))
+		Expect(got.ServiceType).To(Equal(want.ServiceType))
+		Expect(got.CapacityLevels).To(Equal(want.CapacityLevels))
+		Expect(got.Currency).To(Equal(want.Currency))
+		Expect(got.BillingPeriod).To(Equal(want.BillingPeriod))
+	})
+
+	for _, c := range []struct {
+		name  string
+		spoil func(o *Offer)
+	}{
+		{"a missing bookingEndpoint", func(o *Offer) { o.BookingEndpoint = "" }},
+		{"a non-https bookingEndpoint", func(o *Offer) { o.BookingEndpoint = "http://asti.example:8443" }},
+		{"a bookingEndpoint without a port", func(o *Offer) { o.BookingEndpoint = "https://asti.example" }},
+		{"a bookingEndpoint without a host", func(o *Offer) { o.BookingEndpoint = "https://:8443" }},
+		{"a missing provider", func(o *Offer) { o.Provider = "" }},
+		{"a blank provider", func(o *Offer) { o.Provider = "   " }},
+		{"a missing serviceType", func(o *Offer) { o.ServiceType = "" }},
+		{"an unknown serviceType", func(o *Offer) { o.ServiceType = "vm" }},
+		{"prices without a currency", func(o *Offer) { o.Currency = "" }},
+		{"prices without a billingPeriod", func(o *Offer) { o.BillingPeriod = "" }},
+		{"a lower-case currency", func(o *Offer) { o.Currency = "eur" }},
+		{"a currency that is not three letters", func(o *Offer) { o.Currency = "EURO" }},
+		{"an unknown billingPeriod", func(o *Offer) { o.BillingPeriod = "day" }},
+		{"an unknown capacity level", func(o *Offer) {
+			o.CapacityLevels[corev1.ResourceCPU] = "full"
+		}},
+		{"neither available nor capacityLevels", func(o *Offer) {
+			o.Available = nil
+			o.CapacityLevels = nil
+		}},
+	} {
+		It("rejects "+c.name+" and stores nothing", func() {
+			o := sampleOffer("fibercop", "asti")
+			c.spoil(&o)
+			Expect(b.w.UpsertOffer(ctx, o)).To(MatchError(ErrInvalidOffer))
+
+			_, err := b.r.GetOffer(ctx, "fibercop", "asti")
+			Expect(err).To(MatchError(ErrNotFound))
+		})
+	}
+
+	for _, c := range []struct {
+		name   string
+		change func(o *Offer)
+	}{
+		{"an offer with available only", func(o *Offer) { o.CapacityLevels = nil }},
+		{"an offer with capacityLevels only", func(o *Offer) { o.Available = nil }},
+		{"an offer without prices, currency or billingPeriod", func(o *Offer) {
+			o.UnitPrices = nil
+			o.Currency = ""
+			o.BillingPeriod = ""
+		}},
+	} {
+		It("accepts "+c.name, func() {
+			o := sampleOffer("fibercop", "asti")
+			c.change(&o)
+			Expect(b.w.UpsertOffer(ctx, o)).To(Succeed())
+		})
+	}
 
 	It("restarts the TTL when the provider publishes again", func() {
 		o := sampleOffer("fibercop", "asti")
@@ -460,10 +527,13 @@ func asJSON(o Offer) string {
 // sampleOffer is a complete, valid offer used across the specs.
 func sampleOffer(providerID, siteID string) Offer {
 	return Offer{
-		SchemaVersion: 1,
-		ProviderID:    providerID,
-		LiqoClusterID: providerID,
-		SiteID:        siteID,
+		SchemaVersion:   1,
+		ProviderID:      providerID,
+		LiqoClusterID:   providerID,
+		SiteID:          siteID,
+		BookingEndpoint: "https://" + siteID + ".example:8443",
+		Provider:        "Telco A",
+		ServiceType:     ServiceTypeLiqoVirtualNode,
 		Location: Location{
 			Region:    "Piedmont",
 			City:      siteID,
@@ -475,10 +545,17 @@ func sampleOffer(providerID, siteID string) Offer {
 			corev1.ResourceMemory: resource.MustParse("24Gi"),
 			"nvidia.com/gpu":      resource.MustParse("2"),
 		},
+		CapacityLevels: map[corev1.ResourceName]string{
+			corev1.ResourceCPU:    CapacityHigh,
+			corev1.ResourceMemory: CapacityMedium,
+			"nvidia.com/gpu":      CapacityLow,
+		},
 		UnitPrices: corev1.ResourceList{
 			corev1.ResourceCPU:    resource.MustParse("0.03"),
 			corev1.ResourceMemory: resource.MustParse("0.004"),
 		},
+		Currency:          "EUR",
+		BillingPeriod:     BillingPeriodHour,
 		ExpectedLatencyMs: f64(2),
 		ProbeEndpoint:     siteID + ".example:7777",
 		Extra:             map[string]any{"note": "renewable at night"},
