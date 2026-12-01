@@ -33,15 +33,16 @@ import (
 // for it.
 var ErrInvalidOffer = errors.New("catalog: invalid offer")
 
-// validateKey checks that providerID and siteID are safe to embed in a
-// catalog key (catalog:offer:<providerId>:<siteId>) and in Redis SCAN and
-// ACL patterns. Both must be DNS-1123 labels, the same rule Liqo applies to
-// cluster IDs. This rejects empty IDs, ':' (key collisions) and Redis glob
-// characters (* ? [ ] \).
-func validateKey(providerID, siteID string) error {
+// validateKey checks that providerID, siteID and serviceType are safe to embed
+// in a catalog key (catalog:offer:<providerId>:<siteId>:<serviceType>) and in
+// Redis SCAN and ACL patterns. All three must be DNS-1123 labels, the same rule
+// Liqo applies to cluster IDs. This rejects empty IDs, ':' (key collisions) and
+// Redis glob characters (* ? [ ] \).
+func validateKey(providerID, siteID, serviceType string) error {
 	for _, f := range []struct{ name, id string }{
 		{"providerId", providerID},
 		{"siteId", siteID},
+		{"serviceType", serviceType},
 	} {
 		if errs := validation.IsDNS1123Label(f.id); len(errs) > 0 {
 			return fmt.Errorf("%w: %s %q is invalid: %s",

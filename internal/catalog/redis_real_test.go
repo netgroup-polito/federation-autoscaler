@@ -129,7 +129,7 @@ var _ = Describe("RedisCatalog (real Redis)", func() {
 				Skip("a real Redis cannot be fast-forwarded; expiry runs on miniredis")
 			},
 			putRaw: func(providerID, siteID string, raw []byte) {
-				Expect(rr.admin.Set(rr.ctx, redisKey(providerID, siteID), raw, OfferTTL).Err()).To(Succeed())
+				Expect(rr.admin.Set(rr.ctx, redisKey(providerID, siteID, ServiceTypeLiqoVirtualNode), raw, OfferTTL).Err()).To(Succeed())
 			},
 			asProvider: func(providerID string) Writer {
 				return NewRedisCatalog(rr.login("provider-"+providerID, providerRules(providerID)...))
@@ -151,7 +151,7 @@ var _ = Describe("RedisCatalog (real Redis): server behaviour", func() {
 		c := NewRedisCatalog(rr.admin)
 		Expect(c.UpsertOffer(rr.ctx, sampleOffer("fibercop", "asti"))).To(Succeed())
 
-		ttl, err := rr.admin.TTL(rr.ctx, redisKey("fibercop", "asti")).Result()
+		ttl, err := rr.admin.TTL(rr.ctx, redisKey("fibercop", "asti", ServiceTypeLiqoVirtualNode)).Result()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ttl).To(BeNumerically(">", 0), "the offer has no expiry")
 		Expect(ttl).To(BeNumerically("<=", OfferTTL))
@@ -166,19 +166,19 @@ var _ = Describe("RedisCatalog (real Redis): server behaviour", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(all).To(HaveLen(1))
 
-		_, err = consumer.GetOffer(rr.ctx, "fibercop", "asti")
+		_, err = consumer.GetOffer(rr.ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(consumer.UpsertOffer(rr.ctx, sampleOffer("fibercop", "cuneo"))).NotTo(Succeed(),
 			"a consumer must not be able to write")
-		Expect(consumer.DeleteOffer(rr.ctx, "fibercop", "asti")).NotTo(Succeed(),
+		Expect(consumer.DeleteOffer(rr.ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)).NotTo(Succeed(),
 			"a consumer must not be able to delete")
 
 		// The forbidden calls changed nothing.
 		admin := NewRedisCatalog(rr.admin)
-		_, err = admin.GetOffer(rr.ctx, "fibercop", "asti")
+		_, err = admin.GetOffer(rr.ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).NotTo(HaveOccurred())
-		_, err = admin.GetOffer(rr.ctx, "fibercop", "cuneo")
+		_, err = admin.GetOffer(rr.ctx, "fibercop", "cuneo", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(MatchError(ErrNotFound))
 	})
 })

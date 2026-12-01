@@ -44,7 +44,7 @@ var _ = Describe("RedisCatalog (miniredis)", func() {
 			r:       c,
 			advance: mr.FastForward,
 			putRaw: func(providerID, siteID string, raw []byte) {
-				key := redisKey(providerID, siteID)
+				key := redisKey(providerID, siteID, ServiceTypeLiqoVirtualNode)
 				Expect(mr.Set(key, string(raw))).To(Succeed())
 				mr.SetTTL(key, OfferTTL)
 			},

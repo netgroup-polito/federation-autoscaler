@@ -51,7 +51,7 @@ func (f fakeLister) ListReservations(context.Context) (*brokerapi.ReservationLis
 // failingCatalog is a Reader that always fails.
 type failingCatalog struct{}
 
-func (failingCatalog) GetOffer(context.Context, string, string) (catalog.Offer, error) {
+func (failingCatalog) GetOffer(context.Context, string, string, string) (catalog.Offer, error) {
 	return catalog.Offer{}, errors.New("catalog down")
 }
 

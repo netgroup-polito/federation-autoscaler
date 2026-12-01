@@ -136,7 +136,7 @@ func TestRun_PollReportedReservedChangeRewritesTheOffer(t *testing.T) {
 		var last corev1.ResourceList
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			if got, err := mem.GetOffer(ctx, "provider-test", "default"); err == nil {
+			if got, err := mem.GetOffer(ctx, "provider-test", "default", catalog.ServiceTypeLiqoVirtualNode); err == nil {
 				last = got.Available
 				if q := last[corev1.ResourceCPU]; q.Cmp(resource.MustParse(want)) == 0 {
 					return

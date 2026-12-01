@@ -43,14 +43,15 @@ type Writer interface {
 	// UpsertOffer stores the offer with its TTL: Offer.TTLSeconds, or
 	// OfferTTL when that is 0.
 	UpsertOffer(ctx context.Context, o Offer) error
-	// DeleteOffer removes the offer of one (provider, site).
-	DeleteOffer(ctx context.Context, providerID, siteID string) error
+	// DeleteOffer removes the offer of one (provider, site, service type).
+	DeleteOffer(ctx context.Context, providerID, siteID, serviceType string) error
 }
 
 // Reader is used by the consumer side and the broker.
 type Reader interface {
-	// GetOffer returns ErrNotFound if the offer is missing or expired.
-	GetOffer(ctx context.Context, providerID, siteID string) (Offer, error)
+	// GetOffer returns the offer of one (provider, site, service type), or
+	// ErrNotFound if it is missing or expired.
+	GetOffer(ctx context.Context, providerID, siteID, serviceType string) (Offer, error)
 	// ListOffers returns all live offers, in no particular order.
 	ListOffers(ctx context.Context) ([]Offer, error)
 }

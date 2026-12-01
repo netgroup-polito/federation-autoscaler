@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	// redisKeyPrefix starts every catalog key: catalog:offer:<providerId>:<siteId>.
+	// redisKeyPrefix starts every catalog key: catalog:offer:<providerId>:<siteId>:<serviceType>.
 	redisKeyPrefix = "catalog:offer:"
 	// redisScanPattern matches every offer key.
 	redisScanPattern = redisKeyPrefix + "*"
@@ -43,7 +43,7 @@ var (
 
 // RedisCatalog is the catalog stored in Redis (catalog contract v1, section 4).
 //
-//	key    catalog:offer:<providerId>:<siteId>
+//	key    catalog:offer:<providerId>:<siteId>:<serviceType>
 //	value  the offer as one JSON string
 //	expiry OfferTTL, set by the same command that writes the offer
 //
@@ -64,29 +64,30 @@ func NewRedisCatalog(client redis.Cmdable) *RedisCatalog {
 	return &RedisCatalog{client: client}
 }
 
-// redisKey builds the Redis key of one (provider, site) pair.
-func redisKey(providerID, siteID string) string {
-	return redisKeyPrefix + providerID + ":" + siteID
+// redisKey builds the Redis key of one (provider, site, service type).
+func redisKey(providerID, siteID, serviceType string) string {
+	return redisKeyPrefix + providerID + ":" + siteID + ":" + serviceType
 }
 
-// parseRedisKey splits a catalog key into its two IDs. ok is false when the
-// key does not have the catalog format or its IDs fail validateKey.
-func parseRedisKey(key string) (providerID, siteID string, ok bool) {
+// parseRedisKey splits a catalog key into its three parts. ok is false when
+// the key does not have the catalog format (for example an old two-part key)
+// or its parts fail validateKey.
+func parseRedisKey(key string) (providerID, siteID, serviceType string, ok bool) {
 	rest, found := strings.CutPrefix(key, redisKeyPrefix)
 	if !found {
-		return "", "", false
+		return "", "", "", false
 	}
-	providerID, siteID, found = strings.Cut(rest, ":")
-	if !found || validateKey(providerID, siteID) != nil {
-		return "", "", false
+	parts := strings.Split(rest, ":")
+	if len(parts) != 3 || validateKey(parts[0], parts[1], parts[2]) != nil {
+		return "", "", "", false
 	}
-	return providerID, siteID, true
+	return parts[0], parts[1], parts[2], true
 }
 
 // UpsertOffer stores the offer and its expiry in a single SET ... EX command,
 // so there is no moment where the offer exists without an expiry.
 func (c *RedisCatalog) UpsertOffer(ctx context.Context, o Offer) error {
-	if err := validateKey(o.ProviderID, o.SiteID); err != nil {
+	if err := validateKey(o.ProviderID, o.SiteID, o.ServiceType); err != nil {
 		return err
 	}
 	ttl, err := offerTTL(o)
@@ -103,7 +104,7 @@ func (c *RedisCatalog) UpsertOffer(ctx context.Context, o Offer) error {
 	if err != nil {
 		return fmt.Errorf("catalog: encode offer: %w", err)
 	}
-	if err := c.client.Set(ctx, redisKey(o.ProviderID, o.SiteID), data, ttl).Err(); err != nil {
+	if err := c.client.Set(ctx, redisKey(o.ProviderID, o.SiteID, o.ServiceType), data, ttl).Err(); err != nil {
 		return fmt.Errorf("catalog: store offer: %w", err)
 	}
 	return nil
@@ -111,19 +112,19 @@ func (c *RedisCatalog) UpsertOffer(ctx context.Context, o Offer) error {
 
 // DeleteOffer removes one offer. Deleting an offer that does not exist is not
 // an error (DEL simply returns 0).
-func (c *RedisCatalog) DeleteOffer(ctx context.Context, providerID, siteID string) error {
-	if err := validateKey(providerID, siteID); err != nil {
+func (c *RedisCatalog) DeleteOffer(ctx context.Context, providerID, siteID, serviceType string) error {
+	if err := validateKey(providerID, siteID, serviceType); err != nil {
 		return err
 	}
-	if err := c.client.Del(ctx, redisKey(providerID, siteID)).Err(); err != nil {
+	if err := c.client.Del(ctx, redisKey(providerID, siteID, serviceType)).Err(); err != nil {
 		return fmt.Errorf("catalog: delete offer: %w", err)
 	}
 	return nil
 }
 
 // GetOffer returns ErrNotFound if the offer is missing or has expired.
-func (c *RedisCatalog) GetOffer(ctx context.Context, providerID, siteID string) (Offer, error) {
-	data, err := c.client.Get(ctx, redisKey(providerID, siteID)).Bytes()
+func (c *RedisCatalog) GetOffer(ctx context.Context, providerID, siteID, serviceType string) (Offer, error) {
+	data, err := c.client.Get(ctx, redisKey(providerID, siteID, serviceType)).Bytes()
 	if errors.Is(err, redis.Nil) {
 		return Offer{}, ErrNotFound
 	}
@@ -134,7 +135,7 @@ func (c *RedisCatalog) GetOffer(ctx context.Context, providerID, siteID string) 
 	if err != nil {
 		return Offer{}, err
 	}
-	if o.ProviderID != providerID || o.SiteID != siteID {
+	if o.ProviderID != providerID || o.SiteID != siteID || o.ServiceType != serviceType {
 		return Offer{}, ErrNotFound
 	}
 	return o, nil
@@ -173,7 +174,7 @@ func (c *RedisCatalog) ListOffers(ctx context.Context) ([]Offer, error) {
 		if !ok {
 			continue // nil: the offer expired between SCAN and MGET
 		}
-		providerID, siteID, ok := parseRedisKey(keys[i])
+		providerID, siteID, serviceType, ok := parseRedisKey(keys[i])
 		if !ok {
 			continue
 		}
@@ -181,7 +182,7 @@ func (c *RedisCatalog) ListOffers(ctx context.Context) ([]Offer, error) {
 		if err != nil {
 			continue // not valid JSON: skip it, so one bad writer cannot break every reader
 		}
-		if o.ProviderID != providerID || o.SiteID != siteID {
+		if o.ProviderID != providerID || o.SiteID != siteID || o.ServiceType != serviceType {
 			continue
 		}
 		offers = append(offers, o)
