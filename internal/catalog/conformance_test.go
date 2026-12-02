@@ -357,6 +357,65 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 		Expect(b.w.DeleteOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)).To(Succeed())
 	})
 
+	It("keeps one offer per provider, site and service type", func() {
+		allowServiceTypeOther()
+
+		Expect(b.w.UpsertOffer(ctx, sampleOffer("fibercop", "asti"))).To(Succeed())
+		Expect(b.w.UpsertOffer(ctx, otherServiceOffer("fibercop", "asti"))).To(Succeed())
+
+		all, err := b.r.ListOffers(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(all).To(HaveLen(2))
+
+		types := make([]string, 0, len(all))
+		for _, o := range all {
+			types = append(types, o.ServiceType)
+		}
+		Expect(types).To(ConsistOf(ServiceTypeLiqoVirtualNode, serviceTypeOther))
+	})
+
+	It("overwrites only the offer of the same service type", func() {
+		allowServiceTypeOther()
+
+		Expect(b.w.UpsertOffer(ctx, sampleOffer("fibercop", "asti"))).To(Succeed())
+		Expect(b.w.UpsertOffer(ctx, otherServiceOffer("fibercop", "asti"))).To(Succeed())
+
+		again := sampleOffer("fibercop", "asti")
+		again.SLA = "gold"
+		Expect(b.w.UpsertOffer(ctx, again)).To(Succeed())
+
+		all, err := b.r.ListOffers(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(all).To(HaveLen(2))
+
+		node, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(node.SLA).To(Equal("gold"))
+
+		other, err := b.r.GetOffer(ctx, "fibercop", "asti", serviceTypeOther)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(other.SLA).To(BeEmpty())
+	})
+
+	It("reads and deletes only the offer of the given service type", func() {
+		allowServiceTypeOther()
+
+		Expect(b.w.UpsertOffer(ctx, sampleOffer("fibercop", "asti"))).To(Succeed())
+		Expect(b.w.UpsertOffer(ctx, otherServiceOffer("fibercop", "asti"))).To(Succeed())
+
+		got, err := b.r.GetOffer(ctx, "fibercop", "asti", serviceTypeOther)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.ServiceType).To(Equal(serviceTypeOther))
+
+		Expect(b.w.DeleteOffer(ctx, "fibercop", "asti", serviceTypeOther)).To(Succeed())
+
+		_, err = b.r.GetOffer(ctx, "fibercop", "asti", serviceTypeOther)
+		Expect(err).To(MatchError(ErrNotFound))
+
+		survivor, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(survivor.ServiceType).To(Equal(ServiceTypeLiqoVirtualNode))
+	})
 	// -----------------------------------------------------------------------
 	// evolution of the format
 	// -----------------------------------------------------------------------
@@ -511,6 +570,28 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 		_, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(MatchError(ErrNotFound), "the forbidden write must leave nothing behind")
 	})
+}
+
+// serviceTypeOther is a second service type, used only by the specs below.
+// Like the other two parts of the key it must be a DNS-1123 label.
+const serviceTypeOther = "test-other-service"
+
+// allowServiceTypeOther makes serviceTypeOther valid for the rest of the spec.
+// checkFields reads the package variable ServiceTypes on every write, so a
+// copy with one extra value is enough; the original slice is put back when the
+// spec ends.
+func allowServiceTypeOther() {
+	saved := ServiceTypes
+	ServiceTypes = append(append([]string{}, saved...), serviceTypeOther)
+	DeferCleanup(func() { ServiceTypes = saved })
+}
+
+// otherServiceOffer is sampleOffer at the same provider and site, but for the
+// second service type.
+func otherServiceOffer(providerID, siteID string) Offer {
+	o := sampleOffer(providerID, siteID)
+	o.ServiceType = serviceTypeOther
+	return o
 }
 
 func f64(v float64) *float64 { return &v }
