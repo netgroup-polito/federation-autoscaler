@@ -59,6 +59,21 @@ func (failingCatalog) ListOffers(context.Context) ([]catalog.Offer, error) {
 	return nil, errors.New("catalog down")
 }
 
+// staticCatalog is a catalog.Reader that returns a fixed offer list without
+// validating it, so a test can hold an offer of a service type that is not in
+// catalog.ServiceTypes yet.
+type staticCatalog struct {
+	offers []catalog.Offer
+}
+
+func (staticCatalog) GetOffer(context.Context, string, string, string) (catalog.Offer, error) {
+	return catalog.Offer{}, catalog.ErrNotFound
+}
+
+func (s staticCatalog) ListOffers(context.Context) ([]catalog.Offer, error) {
+	return s.offers, nil
+}
+
 func kubeWith(t *testing.T, objs ...ctrlclient.Object) ctrlclient.Client {
 	t.Helper()
 	scheme := runtime.NewScheme()
@@ -323,5 +338,37 @@ func TestBrainPerRequestPlacementIgnoresThePolicyBound(t *testing.T) {
 	}
 	if got := growable(*policy); len(got) != 1 || got[0] != "p-near" {
 		t.Errorf("the plain read keeps the policy's limit: growable = %v, want [p-near]", got)
+	}
+}
+
+// The brain only knows what to do with a Liqo virtual node: an offer of any
+// other service type is left out of the node-group view.
+func TestBrainIgnoresOtherServiceTypes(t *testing.T) {
+	node := siteOffer("p-node", "default", 6, 12)
+
+	other := siteOffer("p-other", "default", 6, 12)
+	other.ServiceType = "object-storage"
+
+	b, err := New(Options{
+		Catalog:      staticCatalog{offers: []catalog.Offer{node, other}},
+		Reservations: fakeLister{},
+		LocalClient:  kubeWith(t),
+		Namespace:    testNS,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := b.NodeGroups(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	views := viewsByProvider(*resp)
+	if _, ok := views["p-node"]; !ok {
+		t.Errorf("the liqo-virtual-node offer is missing: %+v", resp.NodeGroups)
+	}
+	if _, ok := views["p-other"]; ok {
+		t.Errorf("an object-storage offer must not become a node group: %+v", resp.NodeGroups)
 	}
 }
