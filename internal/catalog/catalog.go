@@ -38,7 +38,7 @@ const (
 	RefreshEvery = 30 * time.Second
 )
 
-// Writer is used by providers (and, at first, by the broker).
+// Writer is used by the provider agents.
 type Writer interface {
 	// UpsertOffer stores the offer with its TTL: Offer.TTLSeconds, or
 	// OfferTTL when that is 0.
@@ -47,7 +47,7 @@ type Writer interface {
 	DeleteOffer(ctx context.Context, providerID, siteID, serviceType string) error
 }
 
-// Reader is used by the consumer side and the broker.
+// Reader is used by the consumer side.
 type Reader interface {
 	// GetOffer returns the offer of one (provider, site, service type), or
 	// ErrNotFound if it is missing or expired.

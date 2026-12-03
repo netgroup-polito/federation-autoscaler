@@ -737,7 +737,7 @@ func TestPublisher_LevelsOnlyLeavesOutTheExactAmounts(t *testing.T) {
 
 	p.publishOnce(context.Background())
 
-	got, err := mem.GetOffer(context.Background(), "provider-int", "default")
+	got, err := mem.GetOffer(context.Background(), "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode)
 	if err != nil {
 		t.Fatalf("GetOffer: %v", err)
 	}
@@ -772,14 +772,14 @@ func TestPublisher_OfferTermsAndTheAdvertiseSwitch(t *testing.T) {
 	// Switched off: nothing is written.
 	write("advertise: false\ncurrency: USD\n")
 	p.publishOnce(ctx)
-	if _, err := mem.GetOffer(ctx, "provider-int", "default"); err == nil {
+	if _, err := mem.GetOffer(ctx, "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode); err == nil {
 		t.Fatal("an offer was written with the Advertise switch off")
 	}
 
 	// On: written with its terms.
 	write("advertise: true\ncurrency: USD\nsla: gold\nexpectedLatencyMs: 4\nvaliditySeconds: 7200\n")
 	p.publishOnce(ctx)
-	got, err := mem.GetOffer(ctx, "provider-int", "default")
+	got, err := mem.GetOffer(ctx, "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode)
 	if err != nil {
 		t.Fatalf("GetOffer: %v", err)
 	}
