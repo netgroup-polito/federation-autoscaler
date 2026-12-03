@@ -286,8 +286,9 @@ func Run(ctx context.Context, opts Options) error {
 				lat, lon, _, ok := beater.LastLocation()
 				return lat, lon, ok
 			},
-			Prober: prober,
-			Logger: logger.WithName("brain"),
+			Prober:          prober,
+			Logger:          logger.WithName("brain"),
+			BookingEndpoint: pool.LearnBookingEndpoint,
 		})
 		if err != nil {
 			return fmt.Errorf("consumer: build local brain: %w", err)

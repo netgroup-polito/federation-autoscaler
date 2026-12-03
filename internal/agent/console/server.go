@@ -88,6 +88,9 @@ const (
 	capacityKey        = "capacity.yaml"
 	renewableConfigMap = "agent-renewable"
 	renewableKey       = "renewable.yaml"
+	// agentConfigMap holds the agent's identity, e.g. the provider name and
+	// region shown read-only in the offer preview.
+	agentConfigMap = "agent-config"
 
 	// The burst workload lives in `default` (offloaded LocalAndRemote), NOT in
 	// the agent namespace — the consumer overlay's scoped Role grants the write.
@@ -270,6 +273,7 @@ func (s *Server) handler() http.Handler {
 		mux.HandleFunc("POST /api/capacity", s.handleCapacity)
 		mux.HandleFunc("POST /api/renewable", s.handleRenewable)
 		mux.HandleFunc("POST /api/offer-text", s.handleOfferText)
+		mux.HandleFunc("POST /api/offer-advertise", s.handleOfferAdvertise)
 	}
 	return mux
 }

@@ -118,11 +118,15 @@ func nodeGroups(in Input) (brokerapi.NodeGroupListResponse, []string) {
 		InFlight:       in.InFlight,
 		Sizer:          sizer,
 	})
-	// The guaranteed time has no place on a ClusterAdvertisement, so it is
-	// copied from each provider's lead site straight onto its view.
+	// The guaranteed time and the capacity levels have no place on a
+	// ClusterAdvertisement, so they are copied from each provider's lead site
+	// straight onto its view.
 	for i := range resp.NodeGroups {
 		if lead, ok := leads[resp.NodeGroups[i].ProviderClusterID]; ok {
 			resp.NodeGroups[i].GuaranteedSeconds = guaranteedSeconds(lead.ValiditySeconds)
+			if levelsOnly(lead) {
+				resp.NodeGroups[i].CapacityLevels = lead.CapacityLevels
+			}
 		}
 	}
 	return resp, estimated
@@ -148,7 +152,11 @@ func guaranteedSeconds(validity int) int32 {
 //   - only sites whose chunk type matches the provider's pooled type count;
 //   - location, prices, carbon, the probe endpoint and the guaranteed time
 //     come from the provider's "lead" site: the one with the most free chunks
-//     (lowest site ID on a tie), which is where a new chunk most likely lands.
+//     (lowest site ID on a tie), which is where a new chunk most likely lands;
+//   - a site whose offer carries only capacity levels (a region in the
+//     regional model) counts an estimate of free chunks from its levels (see
+//     levelChunks); its region's orchestrator checks the exact amount when
+//     the consumer books.
 //
 // Status follows local-mode semantics: ReservedChunks is this consumer's own
 // count and TotalChunks is own + free, so MaxSize = own + free and
@@ -204,15 +212,26 @@ func providerAdvertisement(
 	pooled := corev1.ResourceList{}
 	for _, s := range sites {
 		addResources(pooled, s.Available)
+		if _, gpu := s.CapacityLevels[chunk.GPUResourceName]; gpu && levelsOnly(s) {
+			// No amounts to add: one GPU marks the provider GPU-typed, as
+			// its own exact advertisement does.
+			addResources(pooled, corev1.ResourceList{chunk.GPUResourceName: resource.MustParse("1")})
+		}
 	}
 	chunkType, _ := sizedChunks(sizer, pooled)
 
 	var free int32
 	lead, leadChunks := 0, int32(-1)
 	for i, s := range sites {
-		t, n := sizedChunks(sizer, s.Available)
-		if t != chunkType {
-			n = 0
+		var n int32
+		if levelsOnly(s) {
+			n = levelChunks(s.CapacityLevels)
+		} else {
+			var t brokerv1alpha1.ChunkType
+			t, n = sizedChunks(sizer, s.Available)
+			if t != chunkType {
+				n = 0
+			}
 		}
 		free += n
 		if n > leadChunks {
@@ -243,6 +262,38 @@ func providerAdvertisement(
 		},
 	}
 	return adv, ref
+}
+
+// Free chunks estimated from a capacity level (see levelChunks). Only a hint
+// for ranking and for how far the autoscaler may grow at once: the region's
+// orchestrator accepts or refuses the exact amount.
+const (
+	levelChunksHigh   int32 = 4
+	levelChunksMedium int32 = 2
+)
+
+// levelsOnly reports whether an offer carries capacity levels and no exact
+// free amounts.
+func levelsOnly(o catalog.Offer) bool {
+	return len(o.Available) == 0 && len(o.CapacityLevels) > 0
+}
+
+// levelChunks estimates a site's free chunks from its CPU and memory levels:
+// the lower of the two counts (high 4, medium 2, low or missing 0). The GPU
+// level is checked per request instead (brokerapi.GroupFits).
+func levelChunks(levels map[corev1.ResourceName]string) int32 {
+	n := levelChunksHigh
+	for _, r := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
+		var v int32
+		switch levels[r] {
+		case catalog.CapacityHigh:
+			v = levelChunksHigh
+		case catalog.CapacityMedium:
+			v = levelChunksMedium
+		}
+		n = min(n, v)
+	}
+	return n
 }
 
 // sizedChunks returns the chunk type and count the sizer derives from capacity.

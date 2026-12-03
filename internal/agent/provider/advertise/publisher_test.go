@@ -724,6 +724,71 @@ func TestPublisher_WritesItsOwnOffer(t *testing.T) {
 		}
 	}
 }
+func TestPublisher_LevelsOnlyLeavesOutTheExactAmounts(t *testing.T) {
+	mem := catalog.NewMemoryCatalog()
+	p, _ := catalogPublisher(t, brokerapi.AdvertisementResponse{
+		Accepted: true,
+		ChunkResources: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("2"),
+			corev1.ResourceMemory: resource.MustParse("4Gi"),
+		},
+		ReservedChunks: 3,
+	}, mem, nil, func(o *Options) { o.LevelsOnly = true })
+
+	p.publishOnce(context.Background())
+
+	got, err := mem.GetOffer(context.Background(), "provider-int", "default")
+	if err != nil {
+		t.Fatalf("GetOffer: %v", err)
+	}
+	if len(got.Available) != 0 {
+		t.Errorf("Available = %v, want none: the offer shows only levels", got.Available)
+	}
+	// Free 2 of 8 cpu and 4Gi of 16Gi: 25 %, which is medium.
+	for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
+		if got.CapacityLevels[name] != catalog.CapacityMedium {
+			t.Errorf("CapacityLevels[%s] = %q, want %q", name, got.CapacityLevels[name], catalog.CapacityMedium)
+		}
+	}
+}
+
+func TestPublisher_OfferTermsAndTheAdvertiseSwitch(t *testing.T) {
+	dir := t.TempDir()
+	priceFile := filepath.Join(dir, "prices.yaml")
+	offerFile := filepath.Join(dir, "offer.yaml")
+	if err := os.WriteFile(priceFile, []byte(`{"cpu":"0.03"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write := func(body string) {
+		if err := os.WriteFile(offerFile, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mem := catalog.NewMemoryCatalog()
+	p, _ := catalogPublisher(t, brokerapi.AdvertisementResponse{Accepted: true}, mem, nil,
+		func(o *Options) { o.PriceFile = priceFile; o.OfferFile = offerFile })
+	ctx := context.Background()
+
+	// Switched off: nothing is written.
+	write("advertise: false\ncurrency: USD\n")
+	p.publishOnce(ctx)
+	if _, err := mem.GetOffer(ctx, "provider-int", "default"); err == nil {
+		t.Fatal("an offer was written with the Advertise switch off")
+	}
+
+	// On: written with its terms.
+	write("advertise: true\ncurrency: USD\nsla: gold\nexpectedLatencyMs: 4\nvaliditySeconds: 7200\n")
+	p.publishOnce(ctx)
+	got, err := mem.GetOffer(ctx, "provider-int", "default")
+	if err != nil {
+		t.Fatalf("GetOffer: %v", err)
+	}
+	if got.Currency != "USD" || got.SLA != "gold" || got.ValiditySeconds != 7200 ||
+		got.ExpectedLatencyMs == nil || *got.ExpectedLatencyMs != 4 {
+		t.Errorf("offer terms = %s %s %d %v; want USD gold 7200 4", got.Currency, got.SLA, got.ValiditySeconds, got.ExpectedLatencyMs)
+	}
+}
+
 func TestPublisher_RegionIDIsTheOfferSiteID(t *testing.T) {
 	mem := catalog.NewMemoryCatalog()
 	p, _ := catalogPublisher(t, brokerapi.AdvertisementResponse{Accepted: true}, mem, nil,

@@ -5,7 +5,8 @@
  Self-contained single page (no build step, no external assets) embedded into the
  agent binary via //go:embed. It reads GET /api/state on load (which includes the
  auto-discovered location, shown read-only) and POSTs to /api/prices,
- /api/capacity, /api/renewable.
+ /api/capacity, /api/renewable, /api/offer-text (Understand / Approve) and
+ /api/offer-advertise (the Advertise switch).
 
  Security note: served on a plain-HTTP, unauthenticated listener that WRITES
  cluster state. Demo-grade only. Every dynamic value is set via textContent.
@@ -97,14 +98,27 @@
     <!-- Offer in plain words (AI) -->
     <section>
       <h2>Your offer in plain words</h2>
-      <p class="hint">Describe what you offer; the AI reads prices (per core, per GB, per GPU, per hour, in euro), renewable energy and how much of the cluster to lend, and fills the settings below. Only what you write changes; takes effect on the next advertisement (~30&nbsp;s).</p>
+      <p class="hint">Write your offer in your own words; the AI turns it into the offer's fields. Free capacity is added automatically.</p>
+      <div class="hint" style="margin-bottom:10px">
+        <b>Mention:</b> prices per core, per GB and per GPU with the currency (euro, dollar or pound; required: CPU and memory) &middot; renewable energy &middot; how much of the cluster to lend &middot; the service level (gold, silver or bronze) &middot; the latency you expect (in ms) &middot; how long a booking is guaranteed (hours or days).<br />
+        <b>Example:</b> <i>0.02 euro per core and 0.003 euro per GB, solar powered, lend half of our memory, gold SLA, about 5 ms of latency, bookings guaranteed for 2 days.</i>
+      </div>
       <textarea id="offerText" rows="3" style="width:100%"
-        placeholder="e.g. 0.02 euro per core and 0.003 per GB, solar powered, lend half of our memory"></textarea>
+        placeholder="e.g. 0.02 euro per core and 0.003 euro per GB, solar powered, gold SLA, bookings guaranteed for 2 days"></textarea>
       <div class="submit-row">
         <button id="offerPreview">Understand</button>
-        <button id="offerApply">Apply offer</button>
+        <button id="offerApply" disabled>Approve and advertise</button>
       </div>
       <div id="offerResult" class="hint"></div>
+      <table id="offerTable" class="hint" style="display:none; margin-top:8px; border-collapse:collapse"></table>
+      <div class="row" style="margin-top:14px">
+        <label style="display:flex; align-items:center; gap:8px">
+          <input type="checkbox" id="advertiseToggle" />
+          <span><b>Advertise</b>: <span id="advertiseState">&mdash;</span></span>
+        </label>
+        <span class="hint" id="offerIdentity"></span>
+      </div>
+      <p class="hint" style="margin-top:6px">On: the offer is in the catalog, renewed every 30&nbsp;s. Off: it leaves the catalog within 90&nbsp;s; bookings already made stay.</p>
     </section>
 
     <!-- Prices -->
@@ -267,6 +281,12 @@
       loadCap("mem", st);
 
       document.getElementById("renewToggle").checked = !!st.renewable;
+
+      const o = st.offer || {};
+      document.getElementById("advertiseToggle").checked = !!o.advertise;
+      document.getElementById("advertiseState").textContent = o.advertise ? "on" : "off";
+      document.getElementById("offerIdentity").textContent =
+        "provider: " + (o.provider || "\u2014") + " \u00b7 region: " + (o.region || "\u2014");
     }
 
     for (const res of ["cpu", "mem"]) {
@@ -303,20 +323,64 @@
     };
 
     (async () => {
+      // renderPreview shows the offer as the catalog will see it.
+      function renderPreview(p, missing) {
+        const t = document.getElementById("offerTable");
+        t.textContent = "";
+        const rows = [
+          ["Provider", p.provider], ["Region", p.region], ["Service", p.serviceType],
+          ["CPU price", p.cpuPrice && (p.cpuPrice + " " + (p.currency || "?") + " per core per " + p.billingPeriod)],
+          ["Memory price", p.memoryPrice && (p.memoryPrice + " " + (p.currency || "?") + " per GB per " + p.billingPeriod)],
+          ["GPU price", p.gpuPrice && (p.gpuPrice + " " + (p.currency || "?") + " per GPU per " + p.billingPeriod)],
+          ["Renewable energy", p.renewable ? "yes" : "no"],
+          ["CPU to lend", p.cpuShare && (p.cpuShare + (/^\d+$/.test(p.cpuShare) ? "%" : ""))],
+          ["Memory to lend", p.memoryShare && (p.memoryShare + (/^\d+$/.test(p.memoryShare) ? "%" : ""))],
+          ["Service level", p.sla], ["Expected latency", p.expectedLatencyMs && (p.expectedLatencyMs + " ms (estimate)")],
+          ["Booking guaranteed", p.guaranteedHours && (p.guaranteedHours + " h")],
+        ];
+        for (const [k, v] of rows) {
+          const tr = document.createElement("tr");
+          const a = document.createElement("td"); a.textContent = k; a.style.paddingRight = "16px";
+          const b = document.createElement("td"); b.textContent = v || "\u2014";
+          tr.append(a, b); t.append(tr);
+        }
+        for (const m of (missing || [])) {
+          const tr = document.createElement("tr");
+          const a = document.createElement("td"); a.textContent = "Missing"; a.style.color = "var(--red)";
+          const b = document.createElement("td"); b.textContent = m + " (required)"; b.style.color = "var(--red)";
+          tr.append(a, b); t.append(tr);
+        }
+        t.style.display = "";
+      }
+
       async function sendOffer(apply) {
         const text = document.getElementById("offerText").value.trim();
         if (!text) { toast("Write your offer first", true); return; }
         const box = document.getElementById("offerResult");
+        const approve = document.getElementById("offerApply");
         box.textContent = "the AI is reading your offer\u2026";
         try {
           const r = await postJSON("/api/offer-text", { text: text, apply: apply });
           const by = r.source === "ai" ? "AI" : "fixed patterns" + (r.aiError ? " (AI: " + r.aiError + ")" : "");
-          box.textContent = "Understood (" + by + "): " + r.understood + (r.applied ? ", applied" : "");
-          if (r.applied) { toast("Offer applied"); await loadState(); }
-        } catch (e) { box.textContent = ""; toast(e.message, true); }
+          box.textContent = "Understood (" + by + "): " + r.understood + (r.applied ? " \u2014 approved, advertising" : "");
+          renderPreview(r.preview || {}, r.missing);
+          approve.disabled = (r.missing || []).length > 0;
+          if (r.applied) { toast("Offer approved: in the catalog within ~30 s"); await loadState(); }
+        } catch (e) { box.textContent = ""; approve.disabled = true; toast(e.message, true); }
       }
       document.getElementById("offerPreview").addEventListener("click", () => sendOffer(false));
       document.getElementById("offerApply").addEventListener("click", () => sendOffer(true));
+      document.getElementById("offerText").addEventListener("input", () => {
+        document.getElementById("offerApply").disabled = true; // understand the new text first
+      });
+      document.getElementById("advertiseToggle").addEventListener("change", async (ev) => {
+        const on = ev.target.checked;
+        try {
+          await postJSON("/api/offer-advertise", { advertise: on });
+          toast(on ? "Advertising: in the catalog within ~30 s" : "Not advertising: the offer leaves the catalog within 90 s");
+          await loadState();
+        } catch (e) { ev.target.checked = !on; toast(e.message, true); }
+      });
 
       try { await loadState(); }
       catch (e) { toast("Failed to load: " + e.message, true); }

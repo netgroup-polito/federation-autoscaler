@@ -179,6 +179,11 @@ fa_edge_site_coordinates: {}
 # coordinates only.
 fa_region_latency_table: ""
 
+# Per provider host: a region orchestrator tells the consumer the name of the
+# edge site its booking was placed on (--disclose-site; never coordinates).
+# Off by default: the site stays private.
+fa_region_disclose_site: false
+
 # Per provider host: the local AI behind the provider console's offer panel
 # (an offer written in plain words becomes the provider's settings), e.g. the
 # lab's host Ollama "http://192.168.122.1:11434" or a KubeAI URL. Empty: the

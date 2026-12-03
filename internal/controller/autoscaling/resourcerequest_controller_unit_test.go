@@ -150,6 +150,31 @@ func TestPickProviderAndSize(t *testing.T) {
 		}
 	})
 
+	t.Run("a region that decides itself takes the whole request as one booking", func(t *testing.T) {
+		region := std("r", 2, 0) // 2 estimated chunks: the 2-chunk request still fits
+		region.CapacityLevels = map[corev1.ResourceName]string{corev1.ResourceCPU: "medium", corev1.ResourceMemory: "high"}
+		big := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("9")} // 5 chunks
+		g, n, ok := pickProviderAndSize([]brokerapi.NodeGroupView{region}, big)
+		if !ok || g.ID != "r" || n != 1 {
+			t.Fatalf("got (%v, %d, %v), want (r, 1, true): the region checks the amount itself", g, n, ok)
+		}
+		// A GPU request needs a GPU level that is not low; the chunk type does not matter.
+		gpuReq := corev1.ResourceList{gpuResourceName: resource.MustParse("1")}
+		if _, _, ok := pickProviderAndSize([]brokerapi.NodeGroupView{region}, gpuReq); ok {
+			t.Fatal("a region without a GPU level took a GPU request")
+		}
+		region.CapacityLevels[gpuResourceName] = "medium"
+		if _, _, ok := pickProviderAndSize([]brokerapi.NodeGroupView{region}, gpuReq); !ok {
+			t.Fatal("a region with a medium GPU level refused a GPU request")
+		}
+		// No room left by its levels: skipped.
+		full := std("f", 0, 0)
+		full.CapacityLevels = map[corev1.ResourceName]string{corev1.ResourceCPU: "low"}
+		if _, _, ok := pickProviderAndSize([]brokerapi.NodeGroupView{full}, big); ok {
+			t.Fatal("a region with no room by its levels was picked")
+		}
+	})
+
 	t.Run("gpu request skips standard groups", func(t *testing.T) {
 		groups := []brokerapi.NodeGroupView{std("a", 8, 0)}
 		gpuReq := corev1.ResourceList{gpuResourceName: resource.MustParse("1")}
@@ -252,6 +277,51 @@ func TestResourceRequestReserveAndRelease(t *testing.T) {
 	}
 	if err := cl.Get(ctx, key, rr); !apierrors.IsNotFound(err) {
 		t.Errorf("expected NotFound after release, got %v", err)
+	}
+}
+
+func TestResourceRequestBooksTheExactAmountAtARegion(t *testing.T) {
+	ctx := context.Background()
+	want := corev1.ResourceList{
+		corev1.ResourceCPU:    resource.MustParse("3"),
+		corev1.ResourceMemory: resource.MustParse("12Gi"),
+		gpuResourceName:       resource.MustParse("1"),
+	}
+	rr := &autoscalingv1alpha1.ResourceRequest{
+		ObjectMeta: metav1.ObjectMeta{Name: "region-job", Namespace: "default", UID: "abc123"},
+		Spec:       autoscalingv1alpha1.ResourceRequestSpec{Resources: want, Duration: "2h"},
+	}
+	agent := &fakeReservationClient{nodeGroups: []brokerapi.NodeGroupView{{
+		ID: "ng-r", ProviderClusterID: "region-1", Type: brokerv1alpha1.ChunkTypeGPU,
+		MaxSize: 4, CurrentReserved: 0,
+		ChunkResources: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("8Gi"), gpuResourceName: resource.MustParse("1")},
+		CapacityLevels: map[corev1.ResourceName]string{corev1.ResourceCPU: "high", corev1.ResourceMemory: "high", gpuResourceName: "medium"},
+	}}}
+	r, cl := newReconcileFixture(t, agent, rr)
+	key := types.NamespacedName{Namespace: "default", Name: "region-job"}
+	for range 2 { // finalizer, then the booking
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+	}
+
+	if agent.postCalls != 1 || agent.lastPostID != wantResID {
+		t.Fatalf("bookings = %d (%v), want one booking %s", agent.postCalls, agent.postIDs, wantResID)
+	}
+	got := agent.lastPostReq
+	if !got.IsAmount() || got.NodeGroupID != "" || got.ChunkCount != 0 || got.DurationSeconds != 7200 {
+		t.Errorf("booking = %+v, want the exact amount for 2 h, no node group or chunks", got)
+	}
+	for name, q := range want {
+		if g := got.Resources[name]; g.Cmp(q) != 0 {
+			t.Errorf("booked %s = %s, want %s", name, g.String(), q.String())
+		}
+	}
+	if err := cl.Get(ctx, key, rr); err != nil {
+		t.Fatal(err)
+	}
+	if rr.Status.Phase != autoscalingv1alpha1.ResourceRequestReserved || rr.Status.ProviderClusterID != "region-1" {
+		t.Errorf("status = %+v, want Reserved on region-1", rr.Status)
 	}
 }
 

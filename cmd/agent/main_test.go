@@ -50,3 +50,14 @@ func TestValidateProviderFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestOfferLevelsOnly(t *testing.T) {
+	for v, want := range map[string]bool{
+		"levels": true, " levels ": true,
+		"exact": false, "": false, "$(OFFER_CAPACITY)": false, "Levels": false,
+	} {
+		if got := offerLevelsOnly(v); got != want {
+			t.Errorf("offerLevelsOnly(%q) = %v, want %v", v, got, want)
+		}
+	}
+}

@@ -372,3 +372,20 @@ func TestBrainIgnoresOtherServiceTypes(t *testing.T) {
 		t.Errorf("an object-storage offer must not become a node group: %+v", resp.NodeGroups)
 	}
 }
+
+func TestBrainPassesOnEveryOffersBookingAddress(t *testing.T) {
+	got := map[string]string{}
+	b, _ := New(Options{
+		Catalog:         catalogWith(t, siteOffer("p-a", "default", 6, 12), siteOffer("p-b", "default", 6, 12)),
+		Reservations:    fakeLister{},
+		LocalClient:     kubeWith(t),
+		Namespace:       testNS,
+		BookingEndpoint: func(provider, url string) { got[provider] = url },
+	})
+	if _, err := b.NodeGroups(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got["p-a"] != "https://p-a.example:8443" || got["p-b"] != "https://p-b.example:8443" {
+		t.Errorf("booking addresses passed on = %v", got)
+	}
+}

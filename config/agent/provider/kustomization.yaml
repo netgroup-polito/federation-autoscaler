@@ -11,6 +11,7 @@ resources:
 - prices-configmap.yaml
 - capacity-configmap.yaml
 - renewable-configmap.yaml
+- offer-configmap.yaml
 - console-service.yaml
 - udpecho.yaml
 
