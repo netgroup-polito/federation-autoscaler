@@ -220,6 +220,34 @@ func TestBookingGoesToTheProvidersBroker(t *testing.T) {
 	}
 }
 
+func TestAnOfferedAddressIsUsedUnlessOneWasSetByHand(t *testing.T) {
+	home, region, other := newFakeBroker(t), newFakeBroker(t), newFakeBroker(t)
+	p := newPool(t, home, nil, region, other)
+	ctx := context.Background()
+
+	// Learned from the offer: bookings go there.
+	p.LearnBookingEndpoint("piemonte", region.url())
+	if _, err := p.PostReservation(ctx, "res-1", &brokerapi.ReservationRequest{ProviderClusterID: "piemonte"}); err != nil {
+		t.Fatal(err)
+	}
+	// Set by hand: it wins over any later offer.
+	p.SetBookingEndpoint("piemonte", other.url())
+	p.LearnBookingEndpoint("piemonte", region.url())
+	if _, err := p.PostReservation(ctx, "res-2", &brokerapi.ReservationRequest{ProviderClusterID: "piemonte"}); err != nil {
+		t.Fatal(err)
+	}
+	// An offer giving the home broker's address books at home.
+	p.LearnBookingEndpoint("provider-1", home.url())
+	if _, err := p.PostReservation(ctx, "res-3", &brokerapi.ReservationRequest{ProviderClusterID: "provider-1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if region.called("POST /api/v1/reservations") != 1 || other.called("POST /api/v1/reservations") != 1 ||
+		home.called("POST /api/v1/reservations") != 1 {
+		t.Fatalf("bookings: home %v, region %v, other %v", home.calls, region.calls, other.calls)
+	}
+}
+
 func TestARestartedAgentFindsItsBrokersAndBookings(t *testing.T) {
 	home, region := newFakeBroker(t), newFakeBroker(t)
 	store := &memStore{}

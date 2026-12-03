@@ -136,7 +136,7 @@ func (s *Server) handleReservationCreate(w http.ResponseWriter, r *http.Request)
 			})
 			return
 		}
-		writeJSON(w, http.StatusOK, reservationResponseFromCR(existing))
+		writeJSON(w, http.StatusOK, s.bookingAnswer(existing))
 		return
 	case !apierrors.IsNotFound(err):
 		s.log.Error(err, "get Reservation failed", "name", resName, "requestId", requestID)
@@ -297,7 +297,7 @@ func (s *Server) handleReservationCreate(w http.ResponseWriter, r *http.Request)
 			"site", choice.Site, "rttMs", choice.RTTMs, "latencySource", choice.LatencySource,
 			"consumerNetworkNode", req.ConsumerNetworkNode, "requestId", requestID)
 	}
-	writeJSON(w, http.StatusCreated, reservationResponseFromCR(resv))
+	writeJSON(w, http.StatusCreated, s.bookingAnswer(resv))
 }
 
 // validateReservationRequest enforces the wire-level invariants the CRD
@@ -690,7 +690,7 @@ func (s *Server) handleReservationGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, reservationResponseFromCR(resv))
+	writeJSON(w, http.StatusOK, s.bookingAnswer(resv))
 }
 
 func isReservationParticipant(clusterID string, resv *brokerv1alpha1.Reservation) bool {
@@ -723,7 +723,7 @@ func (s *Server) handleReservationList(w http.ResponseWriter, r *http.Request) {
 	out := ReservationListResponse{Reservations: []ReservationResponse{}}
 	for i := range list.Items {
 		if list.Items[i].Spec.ConsumerClusterID == callerID {
-			out.Reservations = append(out.Reservations, reservationResponseFromCR(&list.Items[i]))
+			out.Reservations = append(out.Reservations, s.bookingAnswer(&list.Items[i]))
 		}
 	}
 	sort.Slice(out.Reservations, func(i, j int) bool {
@@ -885,6 +885,16 @@ func parseChunksQuery(raw string) (int32, error) {
 // -----------------------------------------------------------------------------
 // CR ↔ wire conversion
 // -----------------------------------------------------------------------------
+
+// bookingAnswer is the answer a consumer gets about one of its bookings: the
+// Reservation, plus the edge site's name when this server discloses sites.
+func (s *Server) bookingAnswer(r *brokerv1alpha1.Reservation) ReservationResponse {
+	out := reservationResponseFromCR(r)
+	if s.discloseSite {
+		out.Site = r.Spec.Site
+	}
+	return out
+}
 
 func reservationResponseFromCR(r *brokerv1alpha1.Reservation) ReservationResponse {
 	out := ReservationResponse{

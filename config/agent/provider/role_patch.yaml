@@ -35,6 +35,9 @@
 - op: add
   path: /spec/template/spec/containers/0/args/-
   value: --renewable-file=/etc/federation-autoscaler/renewable/renewable.yaml
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --offer-file=/etc/federation-autoscaler/offer/offer.yaml
 # Advertise the udpecho probe endpoint <nodeIP>:<port> for the measured-latency
 # strategy. This port MUST match the nodePort of the agent-probe Service in
 # udpecho.yaml (30100) — the consumer probes <advertised nodeIP>:30100.
@@ -60,6 +63,12 @@
     mountPath: /etc/federation-autoscaler/renewable
     readOnly: true
 - op: add
+  path: /spec/template/spec/containers/0/volumeMounts/-
+  value:
+    name: offer
+    mountPath: /etc/federation-autoscaler/offer
+    readOnly: true
+- op: add
   path: /spec/template/spec/volumes/-
   value:
     name: prices
@@ -79,6 +88,13 @@
     name: renewable
     configMap:
       name: agent-renewable
+      optional: true
+- op: add
+  path: /spec/template/spec/volumes/-
+  value:
+    name: offer
+    configMap:
+      name: agent-offer
       optional: true
 # Config console (plain HTTP, no auth) — exposed via the agent-console NodePort
 # Service so an operator can set prices/region/capacity from a browser. This is
@@ -131,6 +147,20 @@
 - op: add
   path: /spec/template/spec/containers/0/args/-
   value: --region-id=$(REGION_ID)
+# What the offer says about capacity, from agent-config offerCapacity
+# ("exact" or "levels"); a missing key keeps the exact amounts.
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value:
+    name: OFFER_CAPACITY
+    valueFrom:
+      configMapKeyRef:
+        name: agent-config
+        key: offerCapacity
+        optional: true
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --offer-capacity=$(OFFER_CAPACITY)
 # Local AI for the console's offer panel (an offer written in plain words
 # becomes the settings), from agent-config. An empty ollamaUrl leaves
 # --ollama-url empty: the panel then reads the text with fixed patterns.

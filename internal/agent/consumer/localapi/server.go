@@ -56,7 +56,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	autoscalingv1alpha1 "github.com/netgroup-polito/federation-autoscaler/api/autoscaling/v1alpha1"
-	brokerv1alpha1 "github.com/netgroup-polito/federation-autoscaler/api/broker/v1alpha1"
 	agentclient "github.com/netgroup-polito/federation-autoscaler/internal/agent/client"
 	"github.com/netgroup-polito/federation-autoscaler/internal/agent/consumer/brain"
 	"github.com/netgroup-polito/federation-autoscaler/internal/agent/consumer/latency"
@@ -765,26 +764,21 @@ func completeRanking(ranked []string, groups []brokerapi.NodeGroupView) []string
 
 // maskToFirstFitting keeps growable only the first provider in ranked order
 // that can hold need, masking every other provider. A provider fits when one of
-// its node groups has the right chunk type (GPU or not) and enough free chunks
-// for need; an empty need fits any free capacity. When nobody fits, everything
+// its node groups fits need (brokerapi.GroupFits: the right chunk type and
+// enough free chunks, or, for a region that decides itself, room left by its
+// levels); an empty need fits any free capacity. When nobody fits, everything
 // is masked (the caller waits).
 func maskToFirstFitting(resp *brokerapi.NodeGroupListResponse, ranked []string, need corev1.ResourceList) {
 	fits := map[string]bool{}
-	wantGPU := chunk.WantsGPU(need)
 	for i := range resp.NodeGroups {
 		ng := &resp.NodeGroups[i]
-		free := ng.MaxSize - ng.CurrentReserved
-		if free <= 0 {
-			continue
-		}
 		if len(need) == 0 {
-			fits[ng.ProviderClusterID] = true
+			if ng.MaxSize > ng.CurrentReserved {
+				fits[ng.ProviderClusterID] = true
+			}
 			continue
 		}
-		if wantGPU != (ng.Type == brokerv1alpha1.ChunkTypeGPU) {
-			continue
-		}
-		if n := chunk.CountFor(need, ng.ChunkResources); n > 0 && n <= free {
+		if _, ok := brokerapi.GroupFits(ng, need); ok {
 			fits[ng.ProviderClusterID] = true
 		}
 	}

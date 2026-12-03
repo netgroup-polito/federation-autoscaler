@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -170,6 +171,29 @@ var _ = Describe("Edge-site placement", Ordered, func() {
 		})
 		Expect(resp.Status).To(Equal(http.StatusCreated), resp.Describe())
 		Expect(siteOf("site-7")).To(Equal("cuneo"))
+	})
+
+	It("names the site in the answer only when the orchestrator discloses sites", func() {
+		testServer.discloseSite = true
+		resp := reserve("site-d", ReservationRequest{ProviderClusterID: siteProvider, Resources: rl("1", "1Gi")})
+		testServer.discloseSite = false
+		Expect(resp.Status).To(Equal(http.StatusCreated), resp.Describe())
+		var body ReservationResponse
+		Expect(json.Unmarshal(resp.Body, &body)).To(Succeed())
+		Expect(body.Site).To(Equal(siteOf("site-d")))
+		Expect(string(resp.Body)).NotTo(ContainSubstring("latitude"))
+
+		// Private again: a retry with the same ID returns the booking without it.
+		resp = reserve("site-d", ReservationRequest{ProviderClusterID: siteProvider, Resources: rl("1", "1Gi")})
+		Expect(resp.Status).To(Equal(http.StatusOK), resp.Describe())
+		Expect(string(resp.Body)).NotTo(ContainSubstring(siteOf("site-d")))
+
+		authClusterID = siteConsumer
+		Expect(doJSON(http.MethodDelete, "/api/v1/reservations/site-d", nil).Status).To(Equal(http.StatusAccepted))
+		resv := &brokerv1alpha1.Reservation{}
+		Expect(k8sClient.Get(suiteCtx, types.NamespacedName{Name: "site-d", Namespace: testNamespace}, resv)).To(Succeed())
+		resv.Status.Phase = brokerv1alpha1.ReservationPhaseReleased
+		Expect(k8sClient.Status().Update(suiteCtx, resv)).To(Succeed())
 	})
 
 	It("reads the latency from the table for the consumer's network node and records it", func() {

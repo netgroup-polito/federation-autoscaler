@@ -1,0 +1,25 @@
+# Per-provider offer terms, mounted into the provider agent and re-read every
+# time it writes its catalog offer (so they change without a restart). The
+# provider console writes them when the admin approves an offer written in
+# plain words, and its Advertise switch.
+#
+# `offer.yaml` (all optional):
+#   advertise: true          # the switch: the offer is written to the catalog
+#                            # only while on; unset means on (a region's
+#                            # provider starts with it off, see fa_provider)
+#   currency: EUR            # of the prices: EUR, USD or GBP (default EUR)
+#   sla: gold                # gold, silver or bronze
+#   expectedLatencyMs: 5     # an estimate
+#   validitySeconds: 86400   # how long a booking is guaranteed
+#
+# Created only when missing (operator-settings label), so re-applying the
+# overlay keeps what the console set.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-offer
+  namespace: federation-autoscaler-system
+  labels:
+    federation-autoscaler.io/operator-settings: "true"
+data:
+  offer.yaml: ""

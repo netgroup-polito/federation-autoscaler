@@ -72,6 +72,11 @@ type Options struct {
 
 	// Sizer turns capacity into chunks. Nil means the default sizer.
 	Sizer chunk.Sizer
+
+	// BookingEndpoint, when set, is told every offer's bookingEndpoint, so a
+	// booking goes where the provider takes it (the broker pool's
+	// LearnBookingEndpoint). Nil: offers' addresses are not used.
+	BookingEndpoint func(providerID, url string)
 }
 
 // Brain is the placement decision in local mode: the consumer chooses from the
@@ -135,6 +140,11 @@ func (b *Brain) NodeGroupsFor(
 	offers, err := b.opts.Catalog.ListOffers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("brain: list offers: %w", err)
+	}
+	if b.opts.BookingEndpoint != nil {
+		for _, o := range offers {
+			b.opts.BookingEndpoint(o.ProviderID, o.BookingEndpoint)
+		}
 	}
 	resvs, err := b.opts.Reservations.ListReservations(ctx)
 	if err != nil {

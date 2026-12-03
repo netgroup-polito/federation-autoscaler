@@ -82,6 +82,9 @@ type RunnableOptions struct {
 	// Sites places every booking on one edge site (region orchestrator, see
 	// ServerOptions). Nil: off.
 	Sites *sites.Picker
+
+	// DiscloseSite: see ServerOptions.
+	DiscloseSite bool
 }
 
 // Runnable adapts the Broker's HTTP Server to the manager.Runnable interface
@@ -128,6 +131,7 @@ func NewRunnable(opts RunnableOptions) (*Runnable, error) {
 		ReservationTimeout: opts.ReservationTimeout,
 		Sites:              opts.Sites,
 		NoDefaultExpiry:    opts.NoDefaultExpiry,
+		DiscloseSite:       opts.DiscloseSite,
 	})
 
 	httpSrv := &http.Server{

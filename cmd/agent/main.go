@@ -119,6 +119,8 @@ func main() {
 		bookingEndpoints      string
 		providerName          string
 		regionID              string
+		offerCapacity         string
+		offerFile             string
 	)
 
 	flag.StringVar(&role, "role", "",
@@ -247,6 +249,15 @@ func main() {
 	flag.StringVar(&providerName, "provider-name", "",
 		"Provider role only: the provider's name (the company), written in its "+
 			"catalog offer. Required with --catalog-addr.")
+	flag.StringVar(&offerCapacity, "offer-capacity", offerCapacityExact,
+		"Provider role only: what the catalog offer says about capacity. \"exact\" (default): the "+
+			"free amounts and the capacity levels; \"levels\": only the levels (high / medium / low per "+
+			"resource), as a region in the regional model publishes, its orchestrator checking the "+
+			"exact amount at booking time. Any other value means \"exact\".")
+	flag.StringVar(&offerFile, "offer-file", "",
+		"Provider role only: the offer's terms (YAML, ConfigMap agent-offer): the Advertise switch, "+
+			"currency, SLA, expected latency and guaranteed booking time, written by the console. "+
+			"Empty or missing: the offer is written, in EUR, with none of those terms.")
 	flag.StringVar(&regionID, "region-id", "default",
 		"Provider role only: the region this provider offers capacity in, written "+
 			"as the site ID of its catalog offer. Keep it the same across restarts.")
@@ -459,6 +470,8 @@ func main() {
 			ProviderName:          providerName,
 			RegionID:              regionID,
 			BookingEndpoint:       brokerURL,
+			OfferLevelsOnly:       offerLevelsOnly(offerCapacity),
+			OfferFile:             offerFile,
 			AI:                    providerAI(ollamaURL, ollamaModel, llmAPI, ollamaTimeout),
 		}); err != nil {
 			setupLog.Error(err, "failed to bootstrap provider role")
@@ -545,6 +558,18 @@ func catalogWriter(addr string) catalog.Writer {
 		ReadTimeout:  2 * time.Second,
 		WriteTimeout: 2 * time.Second,
 	}))
+}
+
+// Values of --offer-capacity.
+const (
+	offerCapacityExact  = "exact"
+	offerCapacityLevels = "levels"
+)
+
+// offerLevelsOnly reports whether --offer-capacity asks for levels only. Any
+// other value, an unset agent-config key included, keeps the exact amounts.
+func offerLevelsOnly(v string) bool {
+	return strings.TrimSpace(v) == offerCapacityLevels
 }
 
 // parseBookingEndpoints reads "provider=https://host:port,..." into a map.

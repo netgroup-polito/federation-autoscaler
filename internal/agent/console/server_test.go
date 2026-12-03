@@ -36,6 +36,7 @@ import (
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	autoscalingv1alpha1 "github.com/netgroup-polito/federation-autoscaler/api/autoscaling/v1alpha1"
+	"github.com/netgroup-polito/federation-autoscaler/internal/agent/offerterms"
 )
 
 const (
@@ -495,5 +496,83 @@ func TestOfferTextAppliesWhatTheTextSays(t *testing.T) {
 		t.Errorf("renewable.yaml = %q; want true", r)
 	}
 
+	// Approve also stores the currency and turns the Advertise switch on.
+	if o := get(offerterms.ConfigMap, offerterms.Key); !strings.Contains(o, "currency: EUR") || !strings.Contains(o, "advertise: true") {
+		t.Errorf("offer.yaml = %q; want currency EUR and advertise on", o)
+	}
+
 	wantStatus(t, post(t, ts, "/api/offer-text", `{"text":"  "}`), http.StatusBadRequest)
+}
+
+func TestOfferApproveNeedsPricesAndCurrency(t *testing.T) {
+	fc, ts := newTestServer(t, RoleProvider)
+
+	// No memory price and no currency anywhere: previewed with what is missing.
+	resp, err := http.Post(ts.URL+"/api/offer-text", "application/json",
+		bytes.NewBufferString(`{"text":"0.02 per core, gold SLA"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	wantStatus(t, resp.StatusCode, http.StatusOK)
+	var got offerTextResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got.Missing, ",") != "memory price,currency" || got.Preview.SLA != "gold" || got.Preview.CPUPrice != "0.02" {
+		t.Errorf("preview = %+v, missing %v; want gold, CPU 0.02, missing memory price and currency", got.Preview, got.Missing)
+	}
+	// Approve is refused, and nothing is written.
+	wantStatus(t, post(t, ts, "/api/offer-text", `{"text":"0.02 per core, gold SLA","apply":true}`), http.StatusBadRequest)
+	var cm corev1.ConfigMap
+	if err := fc.Get(context.Background(), types.NamespacedName{Namespace: testNS, Name: offerterms.ConfigMap}, &cm); err == nil {
+		t.Fatalf("a refused approval wrote %s", offerterms.ConfigMap)
+	}
+
+	// Complete: approved with its terms.
+	full := `{"text":"0.02 euro per core and 0.003 euro per GB, silver SLA, about 4 ms, bookings guaranteed for 2 days","apply":true}`
+	wantStatus(t, post(t, ts, "/api/offer-text", full), http.StatusOK)
+	if err := fc.Get(context.Background(), types.NamespacedName{Namespace: testNS, Name: offerterms.ConfigMap}, &cm); err != nil {
+		t.Fatal(err)
+	}
+	terms, perr := offerterms.Parse(cm.Data[offerterms.Key])
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if !terms.Advertising() || terms.Currency != "EUR" || terms.SLA != "silver" || terms.ValiditySeconds != 2*24*3600 ||
+		terms.ExpectedLatencyMs == nil || *terms.ExpectedLatencyMs != 4 {
+		t.Errorf("terms = %+v; want advertise, EUR, silver, 4 ms, 48 h", terms)
+	}
+}
+
+func TestOfferAdvertiseSwitch(t *testing.T) {
+	existing := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: offerterms.ConfigMap, Namespace: testNS},
+		Data:       map[string]string{offerterms.Key: "currency: USD\nadvertise: true\n"},
+	}
+	fc, ts := newTestServer(t, RoleProvider, existing)
+
+	wantStatus(t, post(t, ts, "/api/offer-advertise", `{"advertise":false}`), http.StatusOK)
+	var cm corev1.ConfigMap
+	if err := fc.Get(context.Background(), types.NamespacedName{Namespace: testNS, Name: offerterms.ConfigMap}, &cm); err != nil {
+		t.Fatal(err)
+	}
+	terms, _ := offerterms.Parse(cm.Data[offerterms.Key])
+	if terms.Advertising() || terms.Currency != "USD" {
+		t.Errorf("terms = %+v; want the switch off and the currency kept", terms)
+	}
+
+	// The state shows it.
+	resp, err := http.Get(ts.URL + "/api/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var st providerState
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Offer.Advertise || st.Offer.Currency != "USD" {
+		t.Errorf("state offer = %+v; want off, USD", st.Offer)
+	}
 }

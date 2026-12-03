@@ -51,6 +51,7 @@ import (
 	"github.com/netgroup-polito/federation-autoscaler/internal/agent/eco"
 	"github.com/netgroup-polito/federation-autoscaler/internal/agent/geo"
 	"github.com/netgroup-polito/federation-autoscaler/internal/agent/nodeip"
+	"github.com/netgroup-polito/federation-autoscaler/internal/agent/offerterms"
 	"github.com/netgroup-polito/federation-autoscaler/internal/agent/provider/snapshot"
 	brokerapi "github.com/netgroup-polito/federation-autoscaler/internal/broker/api"
 	"github.com/netgroup-polito/federation-autoscaler/internal/catalog"
@@ -162,6 +163,18 @@ type Options struct {
 	// BookingEndpoint is where a consumer books this provider's offer
 	// ("https://host:port"). The agent passes its --broker-url.
 	BookingEndpoint string
+
+	// LevelsOnly writes only the capacity levels (high / medium / low per
+	// resource) in the offer, never the exact free amounts: a region in the
+	// regional model shows only levels, and its orchestrator accepts or
+	// refuses the exact amount at booking time (--offer-capacity=levels).
+	LevelsOnly bool
+
+	// OfferFile is the optional path to the offer's terms (offerterms: the
+	// Advertise switch, currency, SLA, expected latency, guaranteed booking
+	// time), re-read on every write like the price file. Missing: the offer
+	// is written, in EUR, with none of those terms.
+	OfferFile string
 }
 
 // Publisher drives the 30 s advertisement loop. A single Run goroutine
@@ -190,6 +203,8 @@ type Publisher struct {
 	providerName    string
 	regionID        string
 	bookingEndpoint string
+	levelsOnly      bool
+	offerFile       string
 
 	// Rewrite of the offer when the reserved chunk count changes (NotifyReserved).
 	mu           sync.Mutex
@@ -243,6 +258,8 @@ func New(opts Options) (*Publisher, error) {
 		providerName:    opts.ProviderName,
 		regionID:        opts.RegionID,
 		bookingEndpoint: opts.BookingEndpoint,
+		levelsOnly:      opts.LevelsOnly,
+		offerFile:       opts.OfferFile,
 		reservedCh:      make(chan struct{}, 1),
 	}, nil
 }
@@ -350,9 +367,6 @@ func (p *Publisher) publishOnce(ctx context.Context) {
 // catalogWriteTimeout bounds one catalog write, so an unreachable catalog
 // cannot hold up the advertisement loop.
 const catalogWriteTimeout = 2 * time.Second
-
-// offerCurrency is the currency of the unit prices this agent writes.
-const offerCurrency = "EUR"
 
 // applyCapacityScaling caps each allocatable resource to the operator's
 // configured percentage or fixed amount and returns
@@ -528,6 +542,27 @@ type capRule struct {
 	fixed     resource.Quantity
 }
 
+// loadOfferTerms reads the optional offer terms file. Like the other files it
+// is best effort: missing, empty or unparseable gives empty terms (advertise
+// on, EUR), and it is re-read on every write so the console's changes apply
+// on the next cycle.
+func (p *Publisher) loadOfferTerms() offerterms.Terms {
+	if p.offerFile == "" {
+		return offerterms.Terms{}
+	}
+	data, err := os.ReadFile(p.offerFile)
+	if err != nil {
+		p.log.V(1).Info("offer terms file unreadable; using none", "path", p.offerFile, "err", err.Error())
+		return offerterms.Terms{}
+	}
+	t, err := offerterms.Parse(string(data))
+	if err != nil {
+		p.log.V(1).Info("offer terms file unparseable; using none", "path", p.offerFile, "err", err.Error())
+		return offerterms.Terms{}
+	}
+	return t
+}
+
 // loadRenewable reads and parses the optional renewable-energy file (if
 // configured). Like loadUnitPrices it is best-effort: a missing, empty, or
 // unparseable file yields false so the provider simply advertises no renewable
@@ -656,6 +691,17 @@ func (p *Publisher) publishOffer(ctx context.Context, req *brokerapi.Advertiseme
 // it. The count is recorded as written only when the upsert succeeds, so a
 // failed write is retried by the next NotifyReserved.
 func (p *Publisher) writeOffer(ctx context.Context, req *brokerapi.AdvertisementRequest, reserved int32, chunkRes corev1.ResourceList) {
+	terms := p.loadOfferTerms()
+	if !terms.Advertising() {
+		// Switched off: nothing is written, so the offer expires by itself.
+		// The count is marked as handled so NotifyReserved does not keep
+		// waking Run for an offer that is not written.
+		p.log.V(1).Info("advertise switch off: no offer written to the catalog")
+		p.mu.Lock()
+		p.lastReserved = reserved
+		p.mu.Unlock()
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, catalogWriteTimeout)
 	defer cancel()
 	offer := brokerapi.OfferFromAdvertisement(req, reserved, chunkRes, time.Now())
@@ -668,10 +714,23 @@ func (p *Publisher) writeOffer(ctx context.Context, req *brokerapi.Advertisement
 		offer.SiteID = p.regionID
 	}
 	if len(offer.UnitPrices) > 0 {
-		offer.Currency = offerCurrency
+		offer.Currency = terms.CurrencyOrDefault()
 		offer.BillingPeriod = catalog.BillingPeriodHour
 	}
+	if offerterms.ValidSLA(terms.SLA) {
+		offer.SLA = terms.SLA
+	}
+	if l := terms.ExpectedLatencyMs; l != nil && *l >= 0 {
+		v := *l
+		offer.ExpectedLatencyMs = &v
+	}
+	if v := terms.ValiditySeconds; v > 0 && v <= catalog.MaxValiditySeconds {
+		offer.ValiditySeconds = v
+	}
 	offer.CapacityLevels = capacityLevels(offer.Available, req.Resources)
+	if p.levelsOnly {
+		offer.Available = nil
+	}
 	if err := p.catalog.UpsertOffer(ctx, offer); err != nil {
 		p.log.Info("catalog write failed (will retry)", "err", err.Error())
 		return

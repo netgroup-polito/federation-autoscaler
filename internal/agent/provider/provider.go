@@ -109,6 +109,13 @@ type Options struct {
 	RegionID        string
 	BookingEndpoint string
 
+	// OfferLevelsOnly makes the offer carry only capacity levels, no exact
+	// free amounts (--offer-capacity=levels; see advertise.Options.LevelsOnly).
+	OfferLevelsOnly bool
+
+	// OfferFile is the offer terms file (see advertise.Options.OfferFile).
+	OfferFile string
+
 	// NodeName is the node this agent pod runs on (NODE_NAME downward API); its IP
 	// is auto-discovered and geolocated (see advertise.Options). AdvertisedIP
 	// optionally overrides it (--advertised-ip). Empty NodeName + empty
@@ -223,6 +230,8 @@ func Run(ctx context.Context, opts Options) error {
 		ProviderName:    opts.ProviderName,
 		RegionID:        opts.RegionID,
 		BookingEndpoint: opts.BookingEndpoint,
+		LevelsOnly:      opts.OfferLevelsOnly,
+		OfferFile:       opts.OfferFile,
 		// The probe's poll-staleness gate is a "broker reachability"
 		// signal in practice, so a successful advertisement also
 		// refreshes it — same semantics as the poller's hook.

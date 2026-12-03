@@ -19,6 +19,7 @@ package console
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,7 +30,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/yaml"
 
+	"github.com/netgroup-polito/federation-autoscaler/internal/agent/offerterms"
 	"github.com/netgroup-polito/federation-autoscaler/internal/agent/ollama"
+	"github.com/netgroup-polito/federation-autoscaler/internal/catalog"
 )
 
 // offerTextTimeout bounds one reading of an offer by the AI.
@@ -45,15 +48,49 @@ type offerTextResponse struct {
 	Source string `json:"source"`
 	// AIError is why the model's reading was not used, if it was not.
 	AIError string `json:"aiError,omitempty"`
-	// Applied is true when the settings were written.
+	// Preview is the offer as the catalog will see it: the reading over the
+	// current settings. Capacity is not in it: it is written automatically.
+	Preview offerPreview `json:"preview"`
+	// Missing lists the required terms neither the text nor the current
+	// settings give (prices for CPU and memory, and their currency). Approve
+	// is refused while it is not empty.
+	Missing []string `json:"missing,omitempty"`
+	// Applied is true when the offer was approved: settings written and the
+	// Advertise switch turned on.
 	Applied bool `json:"applied"`
 }
 
+// offerPreview is the offer's terms as the catalog will show them.
+type offerPreview struct {
+	Provider          string  `json:"provider"`
+	Region            string  `json:"region"`
+	ServiceType       string  `json:"serviceType"`
+	CPUPrice          string  `json:"cpuPrice,omitempty"`
+	MemoryPrice       string  `json:"memoryPrice,omitempty"`
+	GPUPrice          string  `json:"gpuPrice,omitempty"`
+	Currency          string  `json:"currency,omitempty"`
+	BillingPeriod     string  `json:"billingPeriod"`
+	Renewable         bool    `json:"renewable"`
+	CPUShare          string  `json:"cpuShare,omitempty"`
+	MemoryShare       string  `json:"memoryShare,omitempty"`
+	SLA               string  `json:"sla,omitempty"`
+	ExpectedLatencyMs float64 `json:"expectedLatencyMs,omitempty"`
+	GuaranteedHours   float64 `json:"guaranteedHours,omitempty"`
+}
+
+// Names of the required terms in offerTextResponse.Missing.
+const (
+	missingCPUPrice    = "CPU price"
+	missingMemoryPrice = "memory price"
+	missingCurrency    = "currency"
+)
+
 // handleOfferText reads an offer written in plain words (the AI on the
-// provider, phase 1) into the provider's settings: prices, renewable energy
-// and how much to lend. With "apply" it writes them into the same ConfigMaps
-// the console's own fields write (only what the text states; the rest is
-// kept), and the next advertisement carries them. Provider-only.
+// provider, phase 1) into the provider's settings and the offer's terms, and
+// previews the offer. With "apply" (Approve) it writes them, only what the
+// text states, keeping the rest, and turns the Advertise switch on, so the
+// next cycle writes the offer to the catalog; it is refused while a required
+// term is missing. Provider-only.
 func (s *Server) handleOfferText(w http.ResponseWriter, r *http.Request) {
 	if s.role != RoleProvider {
 		s.writeError(w, http.StatusMethodNotAllowed, "the offer text is a provider-only setting")
@@ -75,20 +112,136 @@ func (s *Server) handleOfferText(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), offerTextTimeout)
 	defer cancel()
 	res := ollama.UnderstandOffer(ctx, s.ollama, text)
+	preview, missing := s.previewOffer(r.Context(), res.Settings)
 	out := offerTextResponse{
 		Understood: res.Settings.String(),
 		Settings:   res.Settings,
 		Source:     res.Source,
 		AIError:    res.AIError,
+		Preview:    preview,
+		Missing:    missing,
 	}
-	if body.Apply && !res.Settings.Empty() {
+	if body.Apply {
+		if len(missing) > 0 {
+			s.writeError(w, http.StatusBadRequest, "the offer needs: "+strings.Join(missing, ", "))
+			return
+		}
 		if err := s.applyOffer(r.Context(), res.Settings); err != nil {
 			s.writeError(w, http.StatusInternalServerError, "apply the offer: "+err.Error())
+			return
+		}
+		if err := s.setAdvertise(r.Context(), true); err != nil {
+			s.writeError(w, http.StatusInternalServerError, "turn the Advertise switch on: "+err.Error())
 			return
 		}
 		out.Applied = true
 	}
 	s.writeJSON(w, http.StatusOK, out)
+}
+
+// handleOfferAdvertise sets the Advertise switch: on, the offer is written to
+// the catalog on every cycle; off, nothing is written and the offer expires
+// within 90 s (bookings already made stay). Provider-only.
+func (s *Server) handleOfferAdvertise(w http.ResponseWriter, r *http.Request) {
+	if s.role != RoleProvider {
+		s.writeError(w, http.StatusMethodNotAllowed, "the Advertise switch is a provider-only setting")
+		return
+	}
+	var body struct {
+		Advertise bool `json:"advertise"`
+	}
+	if !s.decode(w, r, &body) {
+		return
+	}
+	if err := s.setAdvertise(r.Context(), body.Advertise); err != nil {
+		s.writeError(w, http.StatusInternalServerError, "set the Advertise switch: "+err.Error())
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]bool{"advertise": body.Advertise})
+}
+
+// setAdvertise writes the Advertise switch, keeping the other terms.
+func (s *Server) setAdvertise(ctx context.Context, on bool) error {
+	return s.mergeYAML(ctx, offerterms.ConfigMap, offerterms.Key, map[string]any{"advertise": on})
+}
+
+// readOfferTerms returns the offer's current terms (empty when unset).
+func (s *Server) readOfferTerms(ctx context.Context) offerterms.Terms {
+	t, err := offerterms.Parse(s.readConfigMapKey(ctx, offerterms.ConfigMap, offerterms.Key))
+	if err != nil {
+		s.log.V(1).Info("agent-offer unparseable", "err", err.Error())
+	}
+	return t
+}
+
+// previewOffer lays the reading over the current settings and lists the
+// required terms still missing.
+func (s *Server) previewOffer(ctx context.Context, set ollama.OfferSettings) (offerPreview, []string) {
+	terms := s.readOfferTerms(ctx)
+	prices := s.readPrices(ctx)
+	caps := s.readCapacity(ctx)
+	p := offerPreview{
+		Provider:      s.readConfigMapKey(ctx, agentConfigMap, "providerName"),
+		Region:        s.readConfigMapKey(ctx, agentConfigMap, "regionId"),
+		ServiceType:   catalog.ServiceTypeLiqoVirtualNode,
+		CPUPrice:      prices["cpu"],
+		MemoryPrice:   prices["memory"],
+		Currency:      terms.Currency,
+		BillingPeriod: catalog.BillingPeriodHour,
+		Renewable:     s.readRenewable(ctx),
+		CPUShare:      caps["cpu"],
+		MemoryShare:   caps["memory"],
+		SLA:           terms.SLA,
+	}
+	if terms.ExpectedLatencyMs != nil {
+		p.ExpectedLatencyMs = *terms.ExpectedLatencyMs
+	}
+	if terms.ValiditySeconds > 0 {
+		p.GuaranteedHours = float64(terms.ValiditySeconds) / 3600
+	}
+	num := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+	if set.CPUPrice != nil {
+		p.CPUPrice = num(*set.CPUPrice)
+	}
+	if set.MemoryPrice != nil {
+		p.MemoryPrice = num(*set.MemoryPrice)
+	}
+	if set.GPUPrice != nil {
+		p.GPUPrice = num(*set.GPUPrice)
+	}
+	if set.Currency != nil {
+		p.Currency = *set.Currency
+	}
+	if set.Renewable != nil {
+		p.Renewable = *set.Renewable
+	}
+	if set.CPUSharePercent != nil {
+		p.CPUShare = strconv.Itoa(*set.CPUSharePercent)
+	}
+	if set.MemorySharePercent != nil {
+		p.MemoryShare = strconv.Itoa(*set.MemorySharePercent)
+	}
+	if set.SLA != nil {
+		p.SLA = *set.SLA
+	}
+	if set.ExpectedLatencyMs != nil {
+		p.ExpectedLatencyMs = *set.ExpectedLatencyMs
+	}
+	if set.GuaranteedHours != nil {
+		p.GuaranteedHours = *set.GuaranteedHours
+	}
+
+	var missing []string
+	if p.CPUPrice == "" {
+		missing = append(missing, missingCPUPrice)
+	}
+	if p.MemoryPrice == "" {
+		missing = append(missing, missingMemoryPrice)
+	}
+	if p.Currency == "" {
+		missing = append(missing, missingCurrency)
+	}
+	return p, missing
 }
 
 // applyOffer writes the settings the text stated, keeping the others.
@@ -122,6 +275,24 @@ func (s *Server) applyOffer(ctx context.Context, set ollama.OfferSettings) error
 		if err := s.upsertConfigMap(ctx, renewableConfigMap, renewableKey, value); err != nil {
 			return fmt.Errorf("write %s: %w", renewableConfigMap, err)
 		}
+	}
+
+	terms := map[string]any{}
+	if set.Currency != nil {
+		terms["currency"] = *set.Currency
+	}
+	if set.SLA != nil {
+		terms["sla"] = *set.SLA
+	}
+	if set.ExpectedLatencyMs != nil {
+		terms["expectedLatencyMs"] = *set.ExpectedLatencyMs
+	}
+	if set.GuaranteedHours != nil {
+		secs := int(math.Round(*set.GuaranteedHours * 3600))
+		terms["validitySeconds"] = min(secs, catalog.MaxValiditySeconds)
+	}
+	if err := s.mergeYAML(ctx, offerterms.ConfigMap, offerterms.Key, terms); err != nil {
+		return fmt.Errorf("write %s: %w", offerterms.ConfigMap, err)
 	}
 	return nil
 }

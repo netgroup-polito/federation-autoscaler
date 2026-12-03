@@ -246,6 +246,16 @@ func (r *ResourceRequestReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return r.setPending(ctx, &rr, msg)
 	}
 
+	if group.RegionDecides() {
+		// A region that shows only capacity levels gets the exact amount in
+		// one booking and accepts or refuses it.
+		if err := r.reserveAmount(ctx, reservationID, group, rr.Spec.Resources, bookingTermsOf(&rr)); err != nil {
+			return r.setFailed(ctx, &rr, "reservation failed: "+err.Error())
+		}
+		log.V(1).Info("created manual reservation of the exact amount",
+			"reservationId", reservationID, "provider", group.ProviderClusterID)
+		return r.setReserved(ctx, &rr, []string{reservationID}, group.ProviderClusterID, 1)
+	}
 	ids := blockReservationIDs(reservationID, count)
 	if err := r.reserveBlocks(ctx, ids, group, bookingTermsOf(&rr)); err != nil {
 		return r.setFailed(ctx, &rr, "reservation failed: "+err.Error())
@@ -253,6 +263,21 @@ func (r *ResourceRequestReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	log.V(1).Info("created manual reservation",
 		"reservationIds", ids, "provider", group.ProviderClusterID, "nodes", count)
 	return r.setReserved(ctx, &rr, ids, group.ProviderClusterID, count)
+}
+
+// reserveAmount books the request's exact resources as one reservation on
+// group's provider (a region that decides itself). A refusal comes back as
+// the error, with the region's reason.
+func (r *ResourceRequestReconciler) reserveAmount(
+	ctx context.Context, id string, group *brokerapi.NodeGroupView, want corev1.ResourceList, terms bookingTerms,
+) error {
+	_, err := r.Agent.PostReservation(ctx, id, &brokerapi.ReservationRequest{
+		ProviderClusterID: group.ProviderClusterID,
+		Resources:         want,
+		DurationSeconds:   terms.durationSeconds,
+		MaxLatencyMs:      terms.maxLatencyMs,
+	})
+	return err
 }
 
 // reserveBlocks makes one single-block reservation per id on group's provider,
@@ -323,24 +348,19 @@ func blocksOverLimit(count int32) (string, bool) {
 
 // pickProviderAndSize chooses the growable node group with the most free
 // capacity that can fully hold the request, and returns the chunk count to
-// reserve there. ok=false means no provider currently fits (stay Pending).
+// reserve there (1 for a region that decides itself: one booking of the exact
+// amount, see brokerapi.GroupFits). ok=false means no provider currently fits
+// (stay Pending).
 func pickProviderAndSize(groups []brokerapi.NodeGroupView, req corev1.ResourceList) (*brokerapi.NodeGroupView, int32, bool) {
-	wantGPU := gpuRequested(req)
 	var best *brokerapi.NodeGroupView
 	var bestCount, bestAvail int32
 	for i := range groups {
 		g := &groups[i]
-		if wantGPU != (g.Type == brokerv1alpha1.ChunkTypeGPU) {
+		count, ok := brokerapi.GroupFits(g, req)
+		if !ok {
 			continue
 		}
 		avail := g.MaxSize - g.CurrentReserved
-		if avail <= 0 {
-			continue
-		}
-		count := chunksFor(req, g.ChunkResources)
-		if count <= 0 || count > avail {
-			continue
-		}
 		if best == nil || avail > bestAvail {
 			best, bestCount, bestAvail = g, count, avail
 		}
@@ -351,14 +371,20 @@ func pickProviderAndSize(groups []brokerapi.NodeGroupView, req corev1.ResourceLi
 	return best, bestCount, true
 }
 
+// heldAtRegion reports whether provider's group is a region that decides
+// itself (its offer shows only capacity levels).
+func heldAtRegion(groups []brokerapi.NodeGroupView, provider string) bool {
+	for i := range groups {
+		if groups[i].ProviderClusterID == provider && groups[i].RegionDecides() {
+			return true
+		}
+	}
+	return false
+}
+
 // chunksFor rounds a request UP to whole chunks (see chunk.CountFor).
 func chunksFor(req, perChunk corev1.ResourceList) int32 {
 	return chunk.CountFor(req, perChunk)
-}
-
-// gpuRequested reports whether the request asks for at least one GPU.
-func gpuRequested(req corev1.ResourceList) bool {
-	return chunk.WantsGPU(req)
 }
 
 // -----------------------------------------------------------------------------
@@ -501,6 +527,11 @@ func (r *ResourceRequestReconciler) maybeStartMigration(ctx context.Context, rr 
 	group, _, ok := pickProviderAndSize(resp.NodeGroups, rr.Spec.Resources)
 	if !ok || group.ProviderClusterID == rr.Status.ProviderClusterID {
 		return ctrl.Result{}, false, nil // no growable alternative, or already the winner
+	}
+	if group.RegionDecides() || heldAtRegion(resp.NodeGroups, rr.Status.ProviderClusterID) {
+		// A booking of an exact amount at a region is not moved (the
+		// migration books chunks), nor is a chunk booking moved to one.
+		return ctrl.Result{}, false, nil
 	}
 
 	// Guard against the self-occupancy confound. When THIS reservation fills its

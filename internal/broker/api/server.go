@@ -55,6 +55,9 @@ type Server struct {
 	// two bookings never count the same free room.
 	sites  *sites.Picker
 	siteMu sync.Mutex
+	// discloseSite adds the chosen edge site's name to the booking answers
+	// (--disclose-site); off, the site stays private.
+	discloseSite bool
 }
 
 // ServerOptions bundles the construction-time settings of a Server. Empty
@@ -99,6 +102,11 @@ type ServerOptions struct {
 	// Sites, when set, makes this Server a region orchestrator that places
 	// every booking on one edge site (M3). Nil: no site choice (central broker).
 	Sites *sites.Picker
+
+	// DiscloseSite tells the consumer the name of the edge site its booking
+	// was placed on (never its coordinates). The zero value keeps the site
+	// private, the default the partner asked for.
+	DiscloseSite bool
 }
 
 // NewServer returns a Server ready to serve traffic via Handler(). Panics if
@@ -135,6 +143,7 @@ func NewServer(opts ServerOptions) *Server {
 		reservationTimeout: resvTimeout,
 		justEnforced:       newStaleEnforced(),
 		sites:              opts.Sites,
+		discloseSite:       opts.DiscloseSite,
 	}
 }
 

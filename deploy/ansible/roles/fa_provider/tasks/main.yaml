@@ -42,6 +42,25 @@
       echo "$out"
   changed_when: true
 
+# A region's provider starts with its Advertise switch off: its offer reaches
+# the catalog only after the admin approves it in the provider console. Set
+# only while the terms are still empty, so a re-run keeps the admin's choice.
+- name: Start a region's offer switched off (until the admin approves it)
+  delegate_to: localhost
+  when: fa_region_orchestrator | bool
+  ansible.builtin.shell:
+    cmd: |
+      current=$(kubectl --kubeconfig {{ cluster_kubeconfig }} -n {{ fa_namespace }} \
+        get configmap agent-offer -o jsonpath='{.data.offer\.yaml}')
+      if [ -z "$current" ]; then
+        kubectl --kubeconfig {{ cluster_kubeconfig }} -n {{ fa_namespace }} \
+          patch configmap agent-offer --type merge -p '{"data":{"offer.yaml":"advertise: false\n"}}'
+      else
+        echo unchanged
+      fi
+  register: fa_offer_switch
+  changed_when: "'unchanged' not in fa_offer_switch.stdout"
+
 - name: Patch agent-config ConfigMap with this cluster's identity, broker URL, and mock URLs
   delegate_to: localhost
   ansible.builtin.shell:
@@ -56,7 +75,8 @@
 # its name (fa_provider_name) and region (fa_region_id). The agent-config
 # ConfigMap is applied from the base first, so this patch comes after that
 # apply, like the one above. Otherwise catalogAddr stays empty and the provider
-# writes no offer.
+# writes no offer. A region orchestrator's provider publishes only capacity
+# levels (offerCapacity "levels"); the others publish exact amounts too.
 - name: Point this provider at the catalog, with its name and region (it writes its own offer)
   delegate_to: localhost
   when: fa_catalog | bool
@@ -64,7 +84,7 @@
     cmd: |
       kubectl --kubeconfig {{ cluster_kubeconfig }} -n {{ fa_namespace }} \
         patch configmap agent-config --type merge -p \
-        '{"data":{"catalogAddr":"{{ fa_catalog_addr }}","providerName":"{{ fa_provider_name }}","regionId":"{{ fa_region_id }}"}}'
+        '{"data":{"catalogAddr":"{{ fa_catalog_addr }}","providerName":"{{ fa_provider_name }}","regionId":"{{ fa_region_id }}","offerCapacity":"{{ 'levels' if fa_region_orchestrator | bool else 'exact' }}"}}'
   changed_when: true
 
 # Location is AUTO-DISCOVERED from the provider's node IP (mock-geo maps the IP

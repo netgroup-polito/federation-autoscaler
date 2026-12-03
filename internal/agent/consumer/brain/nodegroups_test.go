@@ -206,3 +206,74 @@ func TestGuaranteedSecondsOutOfRange(t *testing.T) {
 		t.Errorf("guaranteedSeconds(max) = %d", got)
 	}
 }
+
+// regionOffer builds a region's offer with only capacity levels, as a region
+// in the regional model publishes.
+func regionOffer(provider string, levels map[corev1.ResourceName]string) catalog.Offer {
+	o := siteOffer(provider, "piemonte", 0, 0)
+	o.Available = nil
+	o.CapacityLevels = levels
+	return o
+}
+
+func TestNodeGroupsEstimateRoomFromCapacityLevels(t *testing.T) {
+	cases := []struct {
+		name     string
+		levels   map[corev1.ResourceName]string
+		wantMax  int32
+		wantType brokerv1alpha1.ChunkType
+	}{
+		{"both high", map[corev1.ResourceName]string{corev1.ResourceCPU: "high", corev1.ResourceMemory: "high"},
+			4, brokerv1alpha1.ChunkTypeStandard},
+		{"the lower level counts", map[corev1.ResourceName]string{corev1.ResourceCPU: "high", corev1.ResourceMemory: "medium"},
+			2, brokerv1alpha1.ChunkTypeStandard},
+		{"low leaves no room", map[corev1.ResourceName]string{corev1.ResourceCPU: "low", corev1.ResourceMemory: "high"},
+			0, brokerv1alpha1.ChunkTypeStandard},
+		{"a GPU level makes it GPU-typed", map[corev1.ResourceName]string{
+			corev1.ResourceCPU: "high", corev1.ResourceMemory: "high", "nvidia.com/gpu": "medium"},
+			4, brokerv1alpha1.ChunkTypeGPU},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := NodeGroups(Input{Offers: []catalog.Offer{regionOffer("r1", tc.levels)}})
+			if len(resp.NodeGroups) != 1 {
+				t.Fatalf("want 1 node group, got %+v", resp.NodeGroups)
+			}
+			v := resp.NodeGroups[0]
+			if v.MaxSize != tc.wantMax || v.Type != tc.wantType {
+				t.Errorf("MaxSize/Type = %d/%s, want %d/%s", v.MaxSize, v.Type, tc.wantMax, tc.wantType)
+			}
+			if !v.RegionDecides() || v.CapacityLevels[corev1.ResourceCPU] != tc.levels[corev1.ResourceCPU] {
+				t.Errorf("CapacityLevels = %v, want the offer's levels", v.CapacityLevels)
+			}
+		})
+	}
+}
+
+func TestNodeGroupsWithExactAmountsAreNotRegionDecided(t *testing.T) {
+	o := siteOffer("p1", "default", 12, 24)
+	o.CapacityLevels = map[corev1.ResourceName]string{corev1.ResourceCPU: "high", corev1.ResourceMemory: "high"}
+	resp := NodeGroups(Input{Offers: []catalog.Offer{o}})
+	v := resp.NodeGroups[0]
+	if v.RegionDecides() || v.MaxSize != 6 {
+		t.Errorf("an offer with exact amounts must keep them: RegionDecides %v, MaxSize %d", v.RegionDecides(), v.MaxSize)
+	}
+}
+
+func TestStandardPolicyPrefersTheRegionWithHigherLevels(t *testing.T) {
+	high := map[corev1.ResourceName]string{corev1.ResourceCPU: "high", corev1.ResourceMemory: "high"}
+	medium := map[corev1.ResourceName]string{corev1.ResourceCPU: "medium", corev1.ResourceMemory: "high"}
+	resp := NodeGroups(Input{
+		Offers: []catalog.Offer{regionOffer("r-medium", medium), regionOffer("r-high", high)},
+		Consumer: brokerapi.ConsumerEntry{
+			Placement: autoscalingv1alpha1.PlacementPolicy{Type: autoscalingv1alpha1.PlacementStrategyStandard},
+		},
+	})
+	views := viewsByProvider(resp)
+	if views["r-high"].MaxSize <= views["r-high"].CurrentReserved {
+		t.Errorf("the high region must be growable: %+v", views["r-high"])
+	}
+	if views["r-medium"].MaxSize > views["r-medium"].CurrentReserved {
+		t.Errorf("only one region is exposed under Standard; the medium one must be masked: %+v", views["r-medium"])
+	}
+}

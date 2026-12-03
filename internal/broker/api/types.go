@@ -428,6 +428,12 @@ type NodeGroupView struct {
 	// sets it). 0 means the provider states no guarantee. Informational, for
 	// the ConsumerChoice AI strategy.
 	GuaranteedSeconds int32 `json:"guaranteedSeconds,omitempty"`
+	// CapacityLevels is set only when the provider's offer carries capacity
+	// levels and no exact amounts (a region in the regional model; local mode
+	// only): its high / medium / low per resource. MaxSize is then an estimate
+	// from the levels, and the region's orchestrator accepts or refuses the
+	// exact amount at booking time (see RegionDecides and GroupFits).
+	CapacityLevels map[corev1.ResourceName]string `json:"capacityLevels,omitempty"`
 }
 
 type NodeGroupListResponse struct {
@@ -541,6 +547,9 @@ type ReservationResponse struct {
 	ActivatedAt           *metav1.Time                    `json:"activatedAt,omitempty"`
 	ExpiresAt             *metav1.Time                    `json:"expiresAt,omitempty"`
 	Message               string                          `json:"message,omitempty"`
+	// Site is the edge site a region orchestrator placed the booking on, set
+	// only when it discloses sites (--disclose-site); never its coordinates.
+	Site string `json:"site,omitempty"`
 }
 
 // ReservationListResponse is returned by GET /api/v1/reservations (§7.3.10):

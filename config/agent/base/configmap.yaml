@@ -61,6 +61,11 @@ data:
   # fa_catalog is true; the name is required when catalogAddr is set.
   providerName: ""
   regionId: "default"
+  # Provider only: what its offer says about capacity. "exact" (default): the
+  # free amounts and the levels; "levels": only high / medium / low per
+  # resource, as a region in the regional model publishes (the fa_provider
+  # role sets it for a region orchestrator's provider).
+  offerCapacity: "exact"
   # Consumer only (M3): where a provider takes bookings when it is not the
   # broker at brokerUrl, as "provider=https://host:port,..." (e.g. a region
   # orchestrator). Empty: every booking goes to brokerUrl. Offers will carry

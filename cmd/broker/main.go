@@ -78,6 +78,7 @@ func main() {
 		dashboardBindAddress string
 		siteLabel            string
 		latencyTable         string
+		discloseSite         bool
 	)
 	flag.StringVar(&apiBindAddress, "api-bind-address", ":8443",
 		"host:port for the Broker REST API HTTPS listener.")
@@ -109,6 +110,9 @@ func main() {
 		"Region orchestrator (M3): the node label naming each node's edge site. When set, every "+
 			"booking is placed on one edge site with enough room (refused with 409 otherwise) and the "+
 			"consumer's Liqo ResourceSlice is pinned to it. Empty (default): off, as on the central broker.")
+	flag.BoolVar(&discloseSite, "disclose-site", false,
+		"Region orchestrator (M3, with --site-label): tell the consumer the name of the edge site its "+
+			"booking was placed on (never its coordinates). Off (default): the site stays private.")
 	flag.StringVar(&latencyTable, "latency-table", "",
 		"Region orchestrator (M3, with --site-label): a JSON file {\"<network node>\": {\"<site>\": "+
 			"one-way ms}} giving the delay from each consumer's network node to each site. A booking "+
@@ -202,6 +206,7 @@ func main() {
 		ReservationTimeout: reservationTimeout,
 		Sites:              sitePicker,
 		NoDefaultExpiry:    reservationTimeout == 0,
+		DiscloseSite:       discloseSite && sitePicker != nil,
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to build broker api server")

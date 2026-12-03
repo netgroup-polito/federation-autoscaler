@@ -80,6 +80,7 @@ type Pool struct {
 	urls      []string // home first, then learned brokers in order
 	clients   map[string]*agentclient.Client
 	endpoints map[string]string // provider ID -> booking address
+	manual    map[string]bool   // providers whose address was set by hand
 	owners    map[string]string // reservation ID -> broker URL
 	heartbeat *brokerapi.HeartbeatRequest
 }
@@ -102,6 +103,7 @@ func New(ctx context.Context, opts Options) (*Pool, error) {
 		urls:      []string{home},
 		clients:   map[string]*agentclient.Client{home: opts.Home},
 		endpoints: map[string]string{},
+		manual:    map[string]bool{},
 		owners:    map[string]string{},
 	}
 	if p.store != nil && p.newClient != nil {
@@ -149,11 +151,30 @@ func (p *Pool) URLs() []string {
 	return append([]string(nil), p.urls...)
 }
 
-// SetBookingEndpoint records where a provider takes bookings (its catalog
-// offer's bookingEndpoint). An empty address clears it: the home broker.
+// SetBookingEndpoint records where a provider takes bookings, set by hand
+// (--booking-endpoints): it wins over the address an offer gives (see
+// LearnBookingEndpoint). An empty address clears it: the home broker.
 func (p *Pool) SetBookingEndpoint(providerID, url string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.manual[providerID] = true
+	p.setEndpointLocked(providerID, url)
+}
+
+// LearnBookingEndpoint records where a provider takes bookings from its
+// catalog offer's bookingEndpoint, unless one was set by hand for it. A pool
+// that cannot reach other brokers (no client builder) ignores it.
+func (p *Pool) LearnBookingEndpoint(providerID, url string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.manual[providerID] || p.newClient == nil {
+		return
+	}
+	p.setEndpointLocked(providerID, url)
+}
+
+// setEndpointLocked stores or clears a provider's booking address. p.mu held.
+func (p *Pool) setEndpointLocked(providerID, url string) {
 	url = Normalize(url)
 	if url == "" || url == p.homeURL {
 		delete(p.endpoints, providerID)

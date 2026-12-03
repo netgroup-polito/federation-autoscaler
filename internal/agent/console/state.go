@@ -86,6 +86,19 @@ type providerState struct {
 	Location      *discoveredLocation `json:"location,omitempty"`
 	Capacity      map[string]string   `json:"capacity"`
 	Renewable     bool                `json:"renewable"`
+	Offer         offerState          `json:"offer"`
+}
+
+// offerState is the provider's offer terms and Advertise switch, for the
+// offer panel.
+type offerState struct {
+	Advertise         bool    `json:"advertise"`
+	Provider          string  `json:"provider"`
+	Region            string  `json:"region"`
+	Currency          string  `json:"currency,omitempty"`
+	SLA               string  `json:"sla,omitempty"`
+	ExpectedLatencyMs float64 `json:"expectedLatencyMs,omitempty"`
+	GuaranteedHours   float64 `json:"guaranteedHours,omitempty"`
 }
 
 // handleState returns the current settings so the UI can pre-fill its controls.
@@ -120,7 +133,28 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Location:      location,
 		Capacity:      s.readCapacity(ctx),
 		Renewable:     s.readRenewable(ctx),
+		Offer:         s.readOfferState(ctx),
 	})
+}
+
+// readOfferState returns the offer's terms, its switch and the read-only
+// provider name and region.
+func (s *Server) readOfferState(ctx context.Context) offerState {
+	t := s.readOfferTerms(ctx)
+	o := offerState{
+		Advertise: t.Advertising(),
+		Provider:  s.readConfigMapKey(ctx, agentConfigMap, "providerName"),
+		Region:    s.readConfigMapKey(ctx, agentConfigMap, "regionId"),
+		Currency:  t.Currency,
+		SLA:       t.SLA,
+	}
+	if t.ExpectedLatencyMs != nil {
+		o.ExpectedLatencyMs = *t.ExpectedLatencyMs
+	}
+	if t.ValiditySeconds > 0 {
+		o.GuaranteedHours = float64(t.ValiditySeconds) / 3600
+	}
+	return o
 }
 
 // discoverLocation resolves this cluster's node IP (or the --advertised-ip

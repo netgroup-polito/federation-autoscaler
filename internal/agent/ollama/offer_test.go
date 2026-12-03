@@ -70,3 +70,51 @@ func TestCheckOfferDropsWhatTheTextDoesNotSay(t *testing.T) {
 		t.Fatalf("renewable = %v; want unset", *s.Renewable)
 	}
 }
+
+func str(v string) *string { return &v }
+
+func TestParseOfferTerms(t *testing.T) {
+	s := ParseOffer("0.02 dollars per core, gold SLA, about 5 ms of latency, bookings guaranteed for 2 days.")
+	if s.Currency == nil || *s.Currency != "USD" {
+		t.Errorf("currency = %v; want USD", s.Currency)
+	}
+	if s.SLA == nil || *s.SLA != "gold" {
+		t.Errorf("sla = %v; want gold", s.SLA)
+	}
+	if s.ExpectedLatencyMs == nil || *s.ExpectedLatencyMs != 5 {
+		t.Errorf("expected latency = %v; want 5", s.ExpectedLatencyMs)
+	}
+	if s.GuaranteedHours == nil || *s.GuaranteedHours != 48 {
+		t.Errorf("guaranteed hours = %v; want 48 (2 days)", s.GuaranteedHours)
+	}
+
+	if s := ParseOffer("0.02 euro per core, guaranteed 12 hours"); s.Currency == nil || *s.Currency != "EUR" ||
+		s.GuaranteedHours == nil || *s.GuaranteedHours != 12 || s.SLA != nil || s.ExpectedLatencyMs != nil {
+		t.Errorf("ParseOffer = %s; want EUR, 12 h and nothing else", s)
+	}
+}
+
+func TestCheckOfferTermsNeedTheirWords(t *testing.T) {
+	text := "0.02 euro per core, silver service, latency 3 ms, bookings guaranteed for 1 day"
+	s := checkOffer(offerResponse{
+		Currency:          str("eur"),
+		SLA:               str("Silver"),
+		ExpectedLatencyMs: f(3),
+		GuaranteedHours:   f(24), // 1 day
+	}, text)
+	if s.Currency == nil || *s.Currency != "EUR" || s.SLA == nil || *s.SLA != "silver" ||
+		s.ExpectedLatencyMs == nil || *s.ExpectedLatencyMs != 3 || s.GuaranteedHours == nil || *s.GuaranteedHours != 24 {
+		t.Errorf("checkOffer = %s; want EUR, silver, 3 ms, 24 h", s)
+	}
+
+	// Invented values: a currency, a level, a latency and a time the text does not state.
+	s = checkOffer(offerResponse{
+		Currency:          str("USD"),
+		SLA:               str("gold"),
+		ExpectedLatencyMs: f(7),
+		GuaranteedHours:   f(48),
+	}, text)
+	if s.Currency != nil || s.SLA != nil || s.ExpectedLatencyMs != nil || s.GuaranteedHours != nil {
+		t.Errorf("checkOffer kept invented terms: %s", s)
+	}
+}
