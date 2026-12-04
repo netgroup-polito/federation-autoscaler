@@ -119,12 +119,13 @@ func (s *Server) handleAdvertisementUpsert(w http.ResponseWriter, r *http.Reques
 	}
 
 	writeJSON(w, http.StatusOK, AdvertisementResponse{
-		Accepted:       true,
-		ChunkCount:     chunkResult.Count,
-		ChunkResources: chunkResult.PerChunk,
-		ReservedChunks: cadv.Status.ReservedChunks,
-		NextReportIn:   advertisementReportInterval,
-		Instructions:   instr,
+		Accepted:          true,
+		ChunkCount:        chunkResult.Count,
+		ChunkResources:    chunkResult.PerChunk,
+		ReservedChunks:    cadv.Status.ReservedChunks,
+		ReservedResources: cadv.Status.ReservedResources,
+		NextReportIn:      advertisementReportInterval,
+		Instructions:      instr,
 	})
 }
 

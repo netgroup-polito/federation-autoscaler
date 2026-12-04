@@ -724,6 +724,36 @@ func TestPublisher_WritesItsOwnOffer(t *testing.T) {
 		}
 	}
 }
+func TestPublisher_OfferCountsExactAmountBookings(t *testing.T) {
+	mem := catalog.NewMemoryCatalog()
+	p, _ := catalogPublisher(t, brokerapi.AdvertisementResponse{
+		Accepted: true,
+		ChunkResources: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("2"),
+			corev1.ResourceMemory: resource.MustParse("4Gi"),
+		},
+		ReservedChunks: 1, // 2 cpu / 4Gi
+		ReservedResources: corev1.ResourceList{ // a region's booking of 3 cpu / 6Gi
+			corev1.ResourceCPU:    resource.MustParse("3"),
+			corev1.ResourceMemory: resource.MustParse("6Gi"),
+		},
+	}, mem, nil)
+
+	p.publishOnce(context.Background())
+
+	got, err := mem.GetOffer(context.Background(), "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode)
+	if err != nil {
+		t.Fatalf("GetOffer: %v", err)
+	}
+	// 8 cpu / 16Gi minus one chunk and the 3 cpu / 6Gi booking.
+	offerWantQty(t, got.Available, corev1.ResourceCPU, "3")
+	offerWantQty(t, got.Available, corev1.ResourceMemory, "6Gi")
+	// 3 of 8 cpu free: 37.5 %, medium.
+	if got.CapacityLevels[corev1.ResourceCPU] != catalog.CapacityMedium {
+		t.Errorf("CapacityLevels[cpu] = %q, want medium", got.CapacityLevels[corev1.ResourceCPU])
+	}
+}
+
 func TestPublisher_LevelsOnlyLeavesOutTheExactAmounts(t *testing.T) {
 	mem := catalog.NewMemoryCatalog()
 	p, _ := catalogPublisher(t, brokerapi.AdvertisementResponse{

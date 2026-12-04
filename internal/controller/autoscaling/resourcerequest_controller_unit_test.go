@@ -325,6 +325,68 @@ func TestResourceRequestBooksTheExactAmountAtARegion(t *testing.T) {
 	}
 }
 
+func TestResourceRequestRefusalIsReportedAndNotRetried(t *testing.T) {
+	ctx := context.Background()
+	rr := &autoscalingv1alpha1.ResourceRequest{
+		ObjectMeta: metav1.ObjectMeta{Name: "refused", Namespace: "default", UID: "abc123"},
+		Spec: autoscalingv1alpha1.ResourceRequestSpec{
+			Resources: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi")},
+		},
+	}
+	agent := &fakeReservationClient{
+		nodeGroups: []brokerapi.NodeGroupView{{
+			ID: "ng-r", ProviderClusterID: "region-1", Type: brokerv1alpha1.ChunkTypeStandard, MaxSize: 4,
+			ChunkResources: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi")},
+			CapacityLevels: map[corev1.ResourceName]string{corev1.ResourceCPU: "medium", corev1.ResourceMemory: "medium"},
+		}},
+		postErr: &agentclient.Error{Status: 409, Code: brokerapi.ErrCodeInsufficientCapacity, Message: "no edge site can hold it"},
+	}
+	r, cl := newReconcileFixture(t, agent, rr)
+	key := types.NamespacedName{Namespace: "default", Name: "refused"}
+	for range 4 { // finalizer, the refused booking, then two more passes
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+	}
+	if agent.postCalls != 1 {
+		t.Errorf("bookings = %d, want 1: a refusal is not retried", agent.postCalls)
+	}
+	if err := cl.Get(ctx, key, rr); err != nil {
+		t.Fatal(err)
+	}
+	if rr.Status.Phase != autoscalingv1alpha1.ResourceRequestFailed ||
+		rr.Status.Message != "refused by region-1: InsufficientCapacity: no edge site can hold it" {
+		t.Errorf("status = %s %q, want Failed with the provider and its reason", rr.Status.Phase, rr.Status.Message)
+	}
+}
+
+func TestResourceRequestWithoutAnAnswerIsRetried(t *testing.T) {
+	ctx := context.Background()
+	rr := &autoscalingv1alpha1.ResourceRequest{
+		ObjectMeta: metav1.ObjectMeta{Name: "silent", Namespace: "default", UID: "abc123"},
+		Spec: autoscalingv1alpha1.ResourceRequestSpec{
+			Resources: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi")},
+		},
+	}
+	agent := &fakeReservationClient{
+		nodeGroups: []brokerapi.NodeGroupView{{
+			ID: "ng-p1", ProviderClusterID: "provider-1", Type: brokerv1alpha1.ChunkTypeStandard, MaxSize: 4,
+			ChunkResources: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi")},
+		}},
+		postErr: &agentclient.Error{Status: 0, Message: "no answer"},
+	}
+	r, _ := newReconcileFixture(t, agent, rr)
+	key := types.NamespacedName{Namespace: "default", Name: "silent"}
+	for range 3 {
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+	}
+	if agent.postCalls != 2 {
+		t.Errorf("bookings = %d, want 2: no answer is not a refusal, so it is tried again", agent.postCalls)
+	}
+}
+
 func TestResourceRequestPendingWhenNoCapacity(t *testing.T) {
 	ctx := context.Background()
 	rr := &autoscalingv1alpha1.ResourceRequest{

@@ -204,6 +204,12 @@ type AdvertisementResponse struct {
 	// ChunkResources) from its advertised resources to build its catalog offer.
 	ReservedChunks int32 `json:"reservedChunks"`
 
+	// ReservedResources is the total of the exact-amount reservations held on
+	// this provider (a region's bookings, M3). The provider agent subtracts
+	// it too, so its offer's free capacity and levels count those bookings.
+	// Empty when there are none (or from an older Broker).
+	ReservedResources corev1.ResourceList `json:"reservedResources,omitempty"`
+
 	// NextReportIn hints the agent at the next advertisement deadline.
 	// Format follows time.Duration's String(), e.g. "30s".
 	NextReportIn string `json:"nextReportIn"`

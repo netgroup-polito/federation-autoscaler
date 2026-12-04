@@ -210,9 +210,12 @@ type Publisher struct {
 	mu           sync.Mutex
 	lastReq      *brokerapi.AdvertisementRequest
 	lastChunkRes corev1.ResourceList
-	lastReserved int32
-	reservedNow  int32
-	reservedCh   chan struct{}
+	// lastReservedRes is the total of the exact-amount bookings the Broker
+	// reported with the last accepted advertisement (see writeOffer).
+	lastReservedRes corev1.ResourceList
+	lastReserved    int32
+	reservedNow     int32
+	reservedCh      chan struct{}
 }
 
 // New validates opts and returns a Publisher ready to Run. It performs
@@ -542,6 +545,22 @@ type capRule struct {
 	fixed     resource.Quantity
 }
 
+// subtractReserved takes the exact-amount bookings out of the free capacity,
+// in place, never below zero.
+func subtractReserved(free, reserved corev1.ResourceList) {
+	for name, used := range reserved {
+		q, ok := free[name]
+		if !ok {
+			continue
+		}
+		q.Sub(used)
+		if q.Sign() < 0 {
+			q = *resource.NewQuantity(0, q.Format)
+		}
+		free[name] = q
+	}
+}
+
 // loadOfferTerms reads the optional offer terms file. Like the other files it
 // is best effort: missing, empty or unparseable gives empty terms (advertise
 // on, EUR), and it is re-read on every write so the console's changes apply
@@ -683,6 +702,7 @@ func (p *Publisher) publishOffer(ctx context.Context, req *brokerapi.Advertiseme
 	p.mu.Lock()
 	p.lastReq = req
 	p.lastChunkRes = resp.ChunkResources
+	p.lastReservedRes = resp.ReservedResources
 	p.mu.Unlock()
 	p.writeOffer(ctx, req, resp.ReservedChunks, resp.ChunkResources)
 }
@@ -705,6 +725,11 @@ func (p *Publisher) writeOffer(ctx context.Context, req *brokerapi.Advertisement
 	ctx, cancel := context.WithTimeout(ctx, catalogWriteTimeout)
 	defer cancel()
 	offer := brokerapi.OfferFromAdvertisement(req, reserved, chunkRes, time.Now())
+	// Exact-amount bookings (a region's, M3) take room too.
+	p.mu.Lock()
+	reservedRes := p.lastReservedRes
+	p.mu.Unlock()
+	subtractReserved(offer.Available, reservedRes)
 	// The shared builder fills what the broker also knows; the fields
 	// below only the provider agent knows.
 	offer.BookingEndpoint = p.bookingEndpoint

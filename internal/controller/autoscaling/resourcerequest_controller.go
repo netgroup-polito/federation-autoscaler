@@ -18,7 +18,9 @@ package autoscaling
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -225,6 +227,12 @@ func (r *ResourceRequestReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return untilExpiry(res, rr.Status.ExpiresAt), err
 	}
 
+	// A booking the broker refused (with a reason) is reported and not tried
+	// again: decided on 25 Nov ("a refused booking: report it and stop").
+	if rr.Status.Phase == autoscalingv1alpha1.ResourceRequestFailed && strings.HasPrefix(rr.Status.Message, refusedPrefix) {
+		return ctrl.Result{}, nil
+	}
+
 	// Choose a provider (broker node groups are already policy-masked, same as CA
 	// sees), size the request into whole chunks, and reserve.
 	resp, err := r.nodeGroupsFor(ctx, &rr)
@@ -246,23 +254,7 @@ func (r *ResourceRequestReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return r.setPending(ctx, &rr, msg)
 	}
 
-	if group.RegionDecides() {
-		// A region that shows only capacity levels gets the exact amount in
-		// one booking and accepts or refuses it.
-		if err := r.reserveAmount(ctx, reservationID, group, rr.Spec.Resources, bookingTermsOf(&rr)); err != nil {
-			return r.setFailed(ctx, &rr, "reservation failed: "+err.Error())
-		}
-		log.V(1).Info("created manual reservation of the exact amount",
-			"reservationId", reservationID, "provider", group.ProviderClusterID)
-		return r.setReserved(ctx, &rr, []string{reservationID}, group.ProviderClusterID, 1)
-	}
-	ids := blockReservationIDs(reservationID, count)
-	if err := r.reserveBlocks(ctx, ids, group, bookingTermsOf(&rr)); err != nil {
-		return r.setFailed(ctx, &rr, "reservation failed: "+err.Error())
-	}
-	log.V(1).Info("created manual reservation",
-		"reservationIds", ids, "provider", group.ProviderClusterID, "nodes", count)
-	return r.setReserved(ctx, &rr, ids, group.ProviderClusterID, count)
+	return r.book(ctx, &rr, reservationID, group, count)
 }
 
 // reserveAmount books the request's exact resources as one reservation on
@@ -412,6 +404,75 @@ func (r *ResourceRequestReconciler) setFailed(ctx context.Context, rr *autoscali
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{RequeueAfter: failedRequeue}, nil
+}
+
+// book makes the request's booking on group's provider: one exact amount at a
+// region that decides itself, else count single-node chunk reservations. A
+// refusal ends the request (setRefused); any other failure is retried.
+func (r *ResourceRequestReconciler) book(
+	ctx context.Context, rr *autoscalingv1alpha1.ResourceRequest, reservationID string,
+	group *brokerapi.NodeGroupView, count int32,
+) (ctrl.Result, error) {
+	log := ctrl.LoggerFrom(ctx)
+	if group.RegionDecides() {
+		// A region that shows only capacity levels gets the exact amount in
+		// one booking and accepts or refuses it.
+		if err := r.reserveAmount(ctx, reservationID, group, rr.Spec.Resources, bookingTermsOf(rr)); err != nil {
+			if refusal(err) {
+				return r.setRefused(ctx, rr, group.ProviderClusterID, err)
+			}
+			return r.setFailed(ctx, rr, "reservation failed: "+err.Error())
+		}
+		log.V(1).Info("created manual reservation of the exact amount",
+			"reservationId", reservationID, "provider", group.ProviderClusterID)
+		return r.setReserved(ctx, rr, []string{reservationID}, group.ProviderClusterID, 1)
+	}
+	ids := blockReservationIDs(reservationID, count)
+	if err := r.reserveBlocks(ctx, ids, group, bookingTermsOf(rr)); err != nil {
+		if refusal(err) {
+			return r.setRefused(ctx, rr, group.ProviderClusterID, err)
+		}
+		return r.setFailed(ctx, rr, "reservation failed: "+err.Error())
+	}
+	log.V(1).Info("created manual reservation",
+		"reservationIds", ids, "provider", group.ProviderClusterID, "nodes", count)
+	return r.setReserved(ctx, rr, ids, group.ProviderClusterID, count)
+}
+
+// refusedPrefix starts the message of a request whose booking was refused.
+const refusedPrefix = "refused by "
+
+// refusal reports whether err is the broker refusing the booking with a
+// reason (no room, latency limit, expired offer, service unavailable), as
+// opposed to no answer or a transport failure, which are retried.
+func refusal(err error) bool {
+	var e *agentclient.Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.Code {
+	case brokerapi.ErrCodeInsufficientCapacity, brokerapi.ErrCodeLatencyLimitNotMet,
+		brokerapi.ErrCodeOfferExpired, brokerapi.ErrCodeServiceUnavailable:
+		return true
+	}
+	return false
+}
+
+// setRefused ends the request as Failed with the provider's reason and does
+// not try again (nothing is booked elsewhere): the user decides what to do.
+func (r *ResourceRequestReconciler) setRefused(
+	ctx context.Context, rr *autoscalingv1alpha1.ResourceRequest, provider string, err error,
+) (ctrl.Result, error) {
+	var e *agentclient.Error
+	reason := err.Error()
+	if errors.As(err, &e) {
+		reason = fmt.Sprintf("%s: %s", e.Code, e.Message)
+	}
+	msg := refusedPrefix + provider + ": " + reason
+	if werr := r.writePhase(ctx, rr, autoscalingv1alpha1.ResourceRequestFailed, msg, "", "", 0); werr != nil {
+		return ctrl.Result{}, werr
+	}
+	return ctrl.Result{}, nil
 }
 
 func (r *ResourceRequestReconciler) setReserved(ctx context.Context, rr *autoscalingv1alpha1.ResourceRequest, ids []string, provider string, count int32) (ctrl.Result, error) {
