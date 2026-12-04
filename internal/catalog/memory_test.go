@@ -40,7 +40,7 @@ var _ = Describe("MemoryCatalog", func() {
 			putRaw: func(providerID, siteID string, raw []byte) {
 				m.mu.Lock()
 				defer m.mu.Unlock()
-				m.entries[memoryKey{providerID, siteID}] = memoryEntry{
+				m.entries[memoryKey{providerID, siteID, ServiceTypeLiqoVirtualNode}] = memoryEntry{
 					data:      raw,
 					expiresAt: clock.Now().Add(OfferTTL),
 				}

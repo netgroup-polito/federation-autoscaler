@@ -71,13 +71,13 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 		want := sampleOffer("fibercop", "asti")
 		Expect(b.w.UpsertOffer(ctx, want)).To(Succeed())
 
-		got, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		got, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(asJSON(got)).To(MatchJSON(asJSON(want)))
 	})
 
 	It("returns ErrNotFound for an offer that was never published", func() {
-		_, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		_, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(MatchError(ErrNotFound))
 	})
 
@@ -95,11 +95,11 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 		Expect(b.w.UpsertOffer(ctx, sampleOffer("fibercop", "asti"))).To(Succeed())
 
 		b.advance(OfferTTL - time.Second)
-		_, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		_, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).NotTo(HaveOccurred())
 
 		b.advance(2 * time.Second)
-		_, err = b.r.GetOffer(ctx, "fibercop", "asti")
+		_, err = b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(MatchError(ErrNotFound))
 
 		all, err := b.r.ListOffers(ctx)
@@ -114,12 +114,12 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 
 		// Well past the default OfferTTL, one second before its own TTL.
 		b.advance(299 * time.Second)
-		got, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		got, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.TTLSeconds).To(Equal(300))
 
 		b.advance(2 * time.Second)
-		_, err = b.r.GetOffer(ctx, "fibercop", "asti")
+		_, err = b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(MatchError(ErrNotFound))
 	})
 
@@ -129,7 +129,7 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 		Expect(b.w.UpsertOffer(ctx, o)).To(Succeed())
 
 		b.advance((MinTTLSeconds + 1) * time.Second)
-		_, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		_, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(MatchError(ErrNotFound))
 	})
 
@@ -139,11 +139,11 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 		Expect(b.w.UpsertOffer(ctx, o)).To(Succeed())
 
 		b.advance(OfferTTL - time.Second)
-		_, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		_, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).NotTo(HaveOccurred())
 
 		b.advance(2 * time.Second)
-		_, err = b.r.GetOffer(ctx, "fibercop", "asti")
+		_, err = b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(MatchError(ErrNotFound))
 	})
 
@@ -160,7 +160,7 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 			o.TTLSeconds = c.ttl
 			Expect(b.w.UpsertOffer(ctx, o)).To(MatchError(ErrInvalidOffer))
 
-			_, err := b.r.GetOffer(ctx, "fibercop", "asti")
+			_, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 			Expect(err).To(MatchError(ErrNotFound))
 		})
 	}
@@ -191,7 +191,7 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 			o.ValiditySeconds = c.validity
 			Expect(b.w.UpsertOffer(ctx, o)).To(MatchError(ErrInvalidOffer))
 
-			_, err := b.r.GetOffer(ctx, "fibercop", "asti")
+			_, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 			Expect(err).To(MatchError(ErrNotFound))
 		})
 	}
@@ -208,7 +208,7 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 			o.ValiditySeconds = c.validity
 			Expect(b.w.UpsertOffer(ctx, o)).To(Succeed())
 
-			got, err := b.r.GetOffer(ctx, "fibercop", "asti")
+			got, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got.ValiditySeconds).To(Equal(c.validity))
 		})
@@ -217,7 +217,7 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 		want := sampleOffer("fibercop", "asti")
 		Expect(b.w.UpsertOffer(ctx, want)).To(Succeed())
 
-		got, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		got, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.BookingEndpoint).To(Equal(want.BookingEndpoint))
 		Expect(got.Provider).To(Equal(want.Provider))
@@ -257,7 +257,7 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 			c.spoil(&o)
 			Expect(b.w.UpsertOffer(ctx, o)).To(MatchError(ErrInvalidOffer))
 
-			_, err := b.r.GetOffer(ctx, "fibercop", "asti")
+			_, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 			Expect(err).To(MatchError(ErrNotFound))
 		})
 	}
@@ -290,12 +290,12 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 
 		// 120 s since the first write, but only 60 s since the refresh.
 		b.advance(60 * time.Second)
-		_, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		_, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).NotTo(HaveOccurred())
 
 		// 91 s since the refresh.
 		b.advance(31 * time.Second)
-		_, err = b.r.GetOffer(ctx, "fibercop", "asti")
+		_, err = b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(MatchError(ErrNotFound))
 	})
 
@@ -342,21 +342,80 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(all).To(HaveLen(2))
 
-		got, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		got, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(asJSON(got)).To(MatchJSON(asJSON(changed)))
 	})
 
 	It("removes an offer on delete, and deleting a missing one is not an error", func() {
 		Expect(b.w.UpsertOffer(ctx, sampleOffer("fibercop", "asti"))).To(Succeed())
-		Expect(b.w.DeleteOffer(ctx, "fibercop", "asti")).To(Succeed())
+		Expect(b.w.DeleteOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)).To(Succeed())
 
-		_, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		_, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(MatchError(ErrNotFound))
 
-		Expect(b.w.DeleteOffer(ctx, "fibercop", "asti")).To(Succeed())
+		Expect(b.w.DeleteOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)).To(Succeed())
 	})
 
+	It("keeps one offer per provider, site and service type", func() {
+		allowServiceTypeOther()
+
+		Expect(b.w.UpsertOffer(ctx, sampleOffer("fibercop", "asti"))).To(Succeed())
+		Expect(b.w.UpsertOffer(ctx, otherServiceOffer("fibercop", "asti"))).To(Succeed())
+
+		all, err := b.r.ListOffers(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(all).To(HaveLen(2))
+
+		types := make([]string, 0, len(all))
+		for _, o := range all {
+			types = append(types, o.ServiceType)
+		}
+		Expect(types).To(ConsistOf(ServiceTypeLiqoVirtualNode, serviceTypeOther))
+	})
+
+	It("overwrites only the offer of the same service type", func() {
+		allowServiceTypeOther()
+
+		Expect(b.w.UpsertOffer(ctx, sampleOffer("fibercop", "asti"))).To(Succeed())
+		Expect(b.w.UpsertOffer(ctx, otherServiceOffer("fibercop", "asti"))).To(Succeed())
+
+		again := sampleOffer("fibercop", "asti")
+		again.SLA = "gold"
+		Expect(b.w.UpsertOffer(ctx, again)).To(Succeed())
+
+		all, err := b.r.ListOffers(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(all).To(HaveLen(2))
+
+		node, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(node.SLA).To(Equal("gold"))
+
+		other, err := b.r.GetOffer(ctx, "fibercop", "asti", serviceTypeOther)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(other.SLA).To(BeEmpty())
+	})
+
+	It("reads and deletes only the offer of the given service type", func() {
+		allowServiceTypeOther()
+
+		Expect(b.w.UpsertOffer(ctx, sampleOffer("fibercop", "asti"))).To(Succeed())
+		Expect(b.w.UpsertOffer(ctx, otherServiceOffer("fibercop", "asti"))).To(Succeed())
+
+		got, err := b.r.GetOffer(ctx, "fibercop", "asti", serviceTypeOther)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.ServiceType).To(Equal(serviceTypeOther))
+
+		Expect(b.w.DeleteOffer(ctx, "fibercop", "asti", serviceTypeOther)).To(Succeed())
+
+		_, err = b.r.GetOffer(ctx, "fibercop", "asti", serviceTypeOther)
+		Expect(err).To(MatchError(ErrNotFound))
+
+		survivor, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(survivor.ServiceType).To(Equal(ServiceTypeLiqoVirtualNode))
+	})
 	// -----------------------------------------------------------------------
 	// evolution of the format
 	// -----------------------------------------------------------------------
@@ -368,12 +427,13 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 			"schemaVersion": 1,
 			"providerId": "fibercop",
 			"siteId": "asti",
+			"serviceType": "liqo-virtual-node",
 			"available": {"cpu": "4"},
 			"someFutureField": {"x": 1},
 			"updatedAt": "2026-11-03T10:00:00Z"
 		}`))
 
-		got, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		got, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.ProviderID).To(Equal("fibercop"))
 		cpu := got.Available[corev1.ResourceCPU]
@@ -404,12 +464,12 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 		{"a 64-character site", "fibercop", strings.Repeat("a", 64)},
 	} {
 		It("rejects "+k.name, func() {
-			// The Redis key is catalog:offer:<provider>:<site>. A colon would
-			// let two different pairs land on the same key.
+			// The Redis key is catalog:offer:<provider>:<site>:<serviceType>.
+			// A colon would let two different offers land on the same key.
 			err := b.w.UpsertOffer(ctx, sampleOffer(k.provider, k.site))
 			Expect(err).To(MatchError(ErrInvalidOffer))
 
-			err = b.w.DeleteOffer(ctx, k.provider, k.site)
+			err = b.w.DeleteOffer(ctx, k.provider, k.site, ServiceTypeLiqoVirtualNode)
 			Expect(err).To(MatchError(ErrInvalidOffer))
 		})
 	}
@@ -436,9 +496,9 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 		Expect(err).NotTo(HaveOccurred())
 		b.putRaw("fibercop", "alba", otherSite)
 
-		_, err = b.r.GetOffer(ctx, "fibercop", "cuneo")
+		_, err = b.r.GetOffer(ctx, "fibercop", "cuneo", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(MatchError(ErrNotFound))
-		_, err = b.r.GetOffer(ctx, "fibercop", "alba")
+		_, err = b.r.GetOffer(ctx, "fibercop", "alba", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(MatchError(ErrNotFound))
 
 		all, err := b.r.ListOffers(ctx)
@@ -456,7 +516,7 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 
 		// Reading the single broken offer reports the decode error: nobody
 		// else is affected by it.
-		_, err := b.r.GetOffer(ctx, "fibercop", "cuneo")
+		_, err := b.r.GetOffer(ctx, "fibercop", "cuneo", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(HaveOccurred())
 		Expect(err).NotTo(MatchError(ErrNotFound))
 
@@ -479,12 +539,12 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 		want := sampleOffer("fibercop", "asti")
 		Expect(b.w.UpsertOffer(ctx, want)).To(Succeed())
 
-		got, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		got, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).NotTo(HaveOccurred())
 		got.Extra["note"] = "changed by the caller"
 		got.Available[corev1.ResourceCPU] = resource.MustParse("999")
 
-		again, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		again, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(asJSON(again)).To(MatchJSON(asJSON(want)))
 	})
@@ -504,12 +564,34 @@ func RunCatalogConformance(newBackend func() conformanceBackend) {
 
 		Expect(acme.UpsertOffer(ctx, sampleOffer("fibercop", "asti"))).NotTo(Succeed(),
 			"acme must not be able to write a fibercop key")
-		Expect(acme.DeleteOffer(ctx, "fibercop", "asti")).NotTo(Succeed(),
+		Expect(acme.DeleteOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)).NotTo(Succeed(),
 			"acme must not be able to delete a fibercop key")
 
-		_, err := b.r.GetOffer(ctx, "fibercop", "asti")
+		_, err := b.r.GetOffer(ctx, "fibercop", "asti", ServiceTypeLiqoVirtualNode)
 		Expect(err).To(MatchError(ErrNotFound), "the forbidden write must leave nothing behind")
 	})
+}
+
+// serviceTypeOther is a second service type, used only by the specs below.
+// Like the other two parts of the key it must be a DNS-1123 label.
+const serviceTypeOther = "test-other-service"
+
+// allowServiceTypeOther makes serviceTypeOther valid for the rest of the spec.
+// checkFields reads the package variable ServiceTypes on every write, so a
+// copy with one extra value is enough; the original slice is put back when the
+// spec ends.
+func allowServiceTypeOther() {
+	saved := ServiceTypes
+	ServiceTypes = append(append([]string{}, saved...), serviceTypeOther)
+	DeferCleanup(func() { ServiceTypes = saved })
+}
+
+// otherServiceOffer is sampleOffer at the same provider and site, but for the
+// second service type.
+func otherServiceOffer(providerID, siteID string) Offer {
+	o := sampleOffer(providerID, siteID)
+	o.ServiceType = serviceTypeOther
+	return o
 }
 
 func f64(v float64) *float64 { return &v }

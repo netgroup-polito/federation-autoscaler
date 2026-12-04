@@ -639,7 +639,7 @@ func (w *failingWriter) UpsertOffer(context.Context, catalog.Offer) error {
 	return errors.New("redis is down")
 }
 
-func (w *failingWriter) DeleteOffer(context.Context, string, string) error {
+func (w *failingWriter) DeleteOffer(context.Context, string, string, string) error {
 	return errors.New("redis is down")
 }
 
@@ -690,7 +690,7 @@ func TestPublisher_WritesItsOwnOffer(t *testing.T) {
 
 	p.publishOnce(context.Background())
 
-	got, err := mem.GetOffer(context.Background(), "provider-int", "default")
+	got, err := mem.GetOffer(context.Background(), "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode)
 	if err != nil {
 		t.Fatalf("GetOffer: %v", err)
 	}
@@ -737,7 +737,7 @@ func TestPublisher_LevelsOnlyLeavesOutTheExactAmounts(t *testing.T) {
 
 	p.publishOnce(context.Background())
 
-	got, err := mem.GetOffer(context.Background(), "provider-int", "default")
+	got, err := mem.GetOffer(context.Background(), "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode)
 	if err != nil {
 		t.Fatalf("GetOffer: %v", err)
 	}
@@ -772,14 +772,14 @@ func TestPublisher_OfferTermsAndTheAdvertiseSwitch(t *testing.T) {
 	// Switched off: nothing is written.
 	write("advertise: false\ncurrency: USD\n")
 	p.publishOnce(ctx)
-	if _, err := mem.GetOffer(ctx, "provider-int", "default"); err == nil {
+	if _, err := mem.GetOffer(ctx, "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode); err == nil {
 		t.Fatal("an offer was written with the Advertise switch off")
 	}
 
 	// On: written with its terms.
 	write("advertise: true\ncurrency: USD\nsla: gold\nexpectedLatencyMs: 4\nvaliditySeconds: 7200\n")
 	p.publishOnce(ctx)
-	got, err := mem.GetOffer(ctx, "provider-int", "default")
+	got, err := mem.GetOffer(ctx, "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode)
 	if err != nil {
 		t.Fatalf("GetOffer: %v", err)
 	}
@@ -796,10 +796,10 @@ func TestPublisher_RegionIDIsTheOfferSiteID(t *testing.T) {
 
 	p.publishOnce(context.Background())
 
-	if _, err := mem.GetOffer(context.Background(), "provider-int", "piemonte"); err != nil {
+	if _, err := mem.GetOffer(context.Background(), "provider-int", "piemonte", catalog.ServiceTypeLiqoVirtualNode); err != nil {
 		t.Fatalf("GetOffer under the region ID: %v", err)
 	}
-	if _, err := mem.GetOffer(context.Background(), "provider-int", "default"); err == nil {
+	if _, err := mem.GetOffer(context.Background(), "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode); err == nil {
 		t.Error("an offer was also written under the default site ID")
 	}
 }
@@ -815,7 +815,7 @@ func TestPublisher_PricesCarryCurrencyAndBillingPeriod(t *testing.T) {
 
 	p.publishOnce(context.Background())
 
-	got, err := mem.GetOffer(context.Background(), "provider-int", "default")
+	got, err := mem.GetOffer(context.Background(), "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode)
 	if err != nil {
 		t.Fatalf("GetOffer: %v", err)
 	}
@@ -905,7 +905,7 @@ func TestPublisher_RewritesTheOfferWhenReservedChanges(t *testing.T) {
 		var last corev1.ResourceList
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			if got, err := mem.GetOffer(ctx, "provider-int", "default"); err == nil {
+			if got, err := mem.GetOffer(ctx, "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode); err == nil {
 				last = got.Available
 				if q := last[corev1.ResourceCPU]; q.Cmp(resource.MustParse(want)) == 0 {
 					return
@@ -931,7 +931,7 @@ func TestPublisher_RewriteIsRetriedAfterAFailedWrite(t *testing.T) {
 
 	wantCPU := func(want string) {
 		t.Helper()
-		got, err := mem.GetOffer(ctx, "provider-int", "default")
+		got, err := mem.GetOffer(ctx, "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode)
 		if err != nil {
 			t.Fatalf("GetOffer: %v", err)
 		}
@@ -974,7 +974,7 @@ func TestPublisher_NotifyReservedWakesRunOnlyWhenTheOfferIsStale(t *testing.T) {
 	}
 	p.rewriteOffer(ctx)
 
-	got, err := mem.GetOffer(ctx, "provider-int", "default")
+	got, err := mem.GetOffer(ctx, "provider-int", "default", catalog.ServiceTypeLiqoVirtualNode)
 	if err != nil {
 		t.Fatalf("GetOffer: %v", err)
 	}

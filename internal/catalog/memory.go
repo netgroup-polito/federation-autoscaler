@@ -31,8 +31,9 @@ var (
 )
 
 type memoryKey struct {
-	providerID string
-	siteID     string
+	providerID  string
+	siteID      string
+	serviceType string
 }
 
 type memoryEntry struct {
@@ -42,10 +43,11 @@ type memoryEntry struct {
 
 // MemoryCatalog is an in-process catalog, used in tests.
 //
-// It behaves like the Redis catalog: one offer per (provider, site), a fixed
-// OfferTTL, and offers stored as JSON. Storing JSON (instead of the Go struct)
-// means a caller can never change a stored offer by editing its own copy, and
-// the offer goes through the same encode/decode path as with Redis.
+// It behaves like the Redis catalog: one offer per (provider, site, service
+// type), a fixed OfferTTL, and offers stored as JSON. Storing JSON (instead of
+// the Go struct) means a caller can never change a stored offer by editing its
+// own copy, and the offer goes through the same encode/decode path as with
+// Redis.
 type MemoryCatalog struct {
 	mu      sync.RWMutex
 	now     func() time.Time
@@ -67,13 +69,13 @@ func NewMemoryCatalogWithClock(now func() time.Time) *MemoryCatalog {
 }
 
 // UpsertOffer stores the offer with its TTL (Offer.TTLSeconds, or OfferTTL
-// when that is 0). A second call for the same (provider, site) replaces the
-// offer and restarts the TTL.
+// when that is 0). A second call for the same (provider, site, service type)
+// replaces the offer and restarts the TTL.
 func (m *MemoryCatalog) UpsertOffer(ctx context.Context, o Offer) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := validateKey(o.ProviderID, o.SiteID); err != nil {
+	if err := validateKey(o.ProviderID, o.SiteID, o.ServiceType); err != nil {
 		return err
 	}
 	ttl, err := offerTTL(o)
@@ -95,7 +97,7 @@ func (m *MemoryCatalog) UpsertOffer(ctx context.Context, o Offer) error {
 	defer m.mu.Unlock()
 	now := m.now()
 	m.purgeExpiredLocked(now)
-	m.entries[memoryKey{o.ProviderID, o.SiteID}] = memoryEntry{
+	m.entries[memoryKey{o.ProviderID, o.SiteID, o.ServiceType}] = memoryEntry{
 		data:      data,
 		expiresAt: now.Add(ttl),
 	}
@@ -104,26 +106,26 @@ func (m *MemoryCatalog) UpsertOffer(ctx context.Context, o Offer) error {
 
 // DeleteOffer removes one offer. Deleting an offer that does not exist is not
 // an error (same as DEL in Redis).
-func (m *MemoryCatalog) DeleteOffer(ctx context.Context, providerID, siteID string) error {
+func (m *MemoryCatalog) DeleteOffer(ctx context.Context, providerID, siteID, serviceType string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := validateKey(providerID, siteID); err != nil {
+	if err := validateKey(providerID, siteID, serviceType); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.entries, memoryKey{providerID, siteID})
+	delete(m.entries, memoryKey{providerID, siteID, serviceType})
 	return nil
 }
 
 // GetOffer returns ErrNotFound if the offer is missing or expired.
-func (m *MemoryCatalog) GetOffer(ctx context.Context, providerID, siteID string) (Offer, error) {
+func (m *MemoryCatalog) GetOffer(ctx context.Context, providerID, siteID, serviceType string) (Offer, error) {
 	if err := ctx.Err(); err != nil {
 		return Offer{}, err
 	}
 	m.mu.RLock()
-	e, ok := m.entries[memoryKey{providerID, siteID}]
+	e, ok := m.entries[memoryKey{providerID, siteID, serviceType}]
 	now := m.now()
 	m.mu.RUnlock()
 
@@ -134,7 +136,7 @@ func (m *MemoryCatalog) GetOffer(ctx context.Context, providerID, siteID string)
 	if err != nil {
 		return Offer{}, err
 	}
-	if o.ProviderID != providerID || o.SiteID != siteID {
+	if o.ProviderID != providerID || o.SiteID != siteID || o.ServiceType != serviceType {
 		return Offer{}, ErrNotFound
 	}
 	return o, nil
@@ -165,7 +167,7 @@ func (m *MemoryCatalog) ListOffers(ctx context.Context) ([]Offer, error) {
 		if err != nil {
 			continue // not valid JSON: skip it, so one bad writer cannot break every reader
 		}
-		if (memoryKey{o.ProviderID, o.SiteID}) != s.key {
+		if (memoryKey{o.ProviderID, o.SiteID, o.ServiceType}) != s.key {
 			continue
 		}
 		offers = append(offers, o)

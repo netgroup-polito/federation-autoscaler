@@ -141,6 +141,8 @@ func (b *Brain) NodeGroupsFor(
 	if err != nil {
 		return nil, fmt.Errorf("brain: list offers: %w", err)
 	}
+	offers = offersOfType(offers, catalog.ServiceTypeLiqoVirtualNode)
+
 	if b.opts.BookingEndpoint != nil {
 		for _, o := range offers {
 			b.opts.BookingEndpoint(o.ProviderID, o.BookingEndpoint)
@@ -246,4 +248,18 @@ func (b *Brain) currentPolicy(ctx context.Context) (autoscalingv1alpha1.Consumer
 		}
 	}
 	return chosen.Spec, nil
+}
+
+// offersOfType keeps only the offers of one service type. The brain turns an
+// offer into a node group for the Cluster Autoscaler, which only makes sense
+// for a Liqo virtual node: an offer of any other service type is not its
+// business, even though the catalog may hold it.
+func offersOfType(offers []catalog.Offer, serviceType string) []catalog.Offer {
+	kept := make([]catalog.Offer, 0, len(offers))
+	for _, o := range offers {
+		if o.ServiceType == serviceType {
+			kept = append(kept, o)
+		}
+	}
+	return kept
 }
