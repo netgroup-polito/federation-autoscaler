@@ -52,8 +52,8 @@ type offerTextResponse struct {
 	// current settings. Capacity is not in it: it is written automatically.
 	Preview offerPreview `json:"preview"`
 	// Missing lists the required terms neither the text nor the current
-	// settings give (prices for CPU and memory, and their currency). Approve
-	// is refused while it is not empty.
+	// settings give: the currency, when the offer has prices (prices
+	// themselves are optional). Approve is refused while it is not empty.
 	Missing []string `json:"missing,omitempty"`
 	// Applied is true when the offer was approved: settings written and the
 	// Advertise switch turned on.
@@ -78,12 +78,8 @@ type offerPreview struct {
 	GuaranteedHours   float64 `json:"guaranteedHours,omitempty"`
 }
 
-// Names of the required terms in offerTextResponse.Missing.
-const (
-	missingCPUPrice    = "CPU price"
-	missingMemoryPrice = "memory price"
-	missingCurrency    = "currency"
-)
+// missingCurrency names the required term in offerTextResponse.Missing.
+const missingCurrency = "currency"
 
 // handleOfferText reads an offer written in plain words (the AI on the
 // provider, phase 1) into the provider's settings and the offer's terms, and
@@ -231,14 +227,11 @@ func (s *Server) previewOffer(ctx context.Context, set ollama.OfferSettings) (of
 		p.GuaranteedHours = *set.GuaranteedHours
 	}
 
+	// Prices are optional (a provider may have none, and a missing price is
+	// never read as free); when there are prices, their currency is required.
 	var missing []string
-	if p.CPUPrice == "" {
-		missing = append(missing, missingCPUPrice)
-	}
-	if p.MemoryPrice == "" {
-		missing = append(missing, missingMemoryPrice)
-	}
-	if p.Currency == "" {
+	hasPrice := p.CPUPrice != "" || p.MemoryPrice != "" || p.GPUPrice != ""
+	if hasPrice && p.Currency == "" {
 		missing = append(missing, missingCurrency)
 	}
 	return p, missing
