@@ -189,6 +189,19 @@ func (c *Client) DeleteReservation(ctx context.Context, reservationID string) (*
 	return out, nil
 }
 
+// GetReservation returns one booking's current state from the broker that
+// holds it (GET /local/reservations/{id}).
+func (c *Client) GetReservation(ctx context.Context, reservationID string) (*brokerapi.ReservationResponse, error) {
+	if reservationID == "" {
+		return nil, errors.New("agentclient: GetReservation: reservationID is required")
+	}
+	out := &brokerapi.ReservationResponse{}
+	if err := c.do(ctx, http.MethodGet, "/local/reservations/"+url.PathEscape(reservationID), nil, out, ""); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GetVirtualNodes lists the consumer-cluster's VirtualNodeState CRs
 // projected through the agent. Used by CA's read-mostly RPCs (substep
 // 10c) to discover which virtual nodes belong to which node group.

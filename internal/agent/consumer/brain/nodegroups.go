@@ -61,8 +61,9 @@ type Input struct {
 	MeasuredLatencyMs map[string]float64
 
 	// Full[provider] is true when the Broker recently refused a reservation on
-	// it for lack of capacity (see FullProviders). Such a provider stays listed
-	// but cannot grow, so the policy moves on to the next-best one.
+	// it for lack of capacity (see FullProviders), or when one of this
+	// consumer's bookings there failed (see notGrowable). Such a provider stays
+	// listed but cannot grow, so the policy moves on to the next-best one.
 	Full map[string]bool
 
 	// Sizer turns capacity into chunks. Nil means the default sizer, the same

@@ -360,6 +360,67 @@ func TestResourceRequestRefusalIsReportedAndNotRetried(t *testing.T) {
 	}
 }
 
+// statusFakeClient also reads one booking's state, like *agentclient.Client.
+type statusFakeClient struct {
+	*fakeReservationClient
+	status  brokerv1alpha1.ReservationPhase
+	message string
+}
+
+func (f *statusFakeClient) GetReservation(_ context.Context, id string) (*brokerapi.ReservationResponse, error) {
+	return &brokerapi.ReservationResponse{ReservationID: id, Status: f.status, Message: f.message}, nil
+}
+
+func TestResourceRequestFailedBookingIsReportedAndNotRetried(t *testing.T) {
+	ctx := context.Background()
+	rr := &autoscalingv1alpha1.ResourceRequest{
+		ObjectMeta: metav1.ObjectMeta{Name: "failing", Namespace: "default", UID: "abc123"},
+		Spec: autoscalingv1alpha1.ResourceRequestSpec{
+			Resources: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi")},
+		},
+	}
+	agent := &statusFakeClient{
+		fakeReservationClient: &fakeReservationClient{nodeGroups: []brokerapi.NodeGroupView{{
+			ID: "ng-r", ProviderClusterID: "region-1", Type: brokerv1alpha1.ChunkTypeStandard, MaxSize: 4,
+			ChunkResources: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi")},
+		}}},
+		status: brokerv1alpha1.ReservationPhasePeering,
+	}
+	r, cl := newReconcileFixture(t, agent.fakeReservationClient, rr)
+	r.Agent = agent
+	key := types.NamespacedName{Namespace: "default", Name: "failing"}
+	reconcile := func(n int) {
+		for range n {
+			if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+		}
+	}
+	reconcile(3) // finalizer, the booking, then waiting for the node
+	if err := cl.Get(ctx, key, rr); err != nil {
+		t.Fatal(err)
+	}
+	if rr.Status.Phase != autoscalingv1alpha1.ResourceRequestReserved {
+		t.Fatalf("phase = %s, want Reserved while the booking is on its way", rr.Status.Phase)
+	}
+
+	agent.status, agent.message = brokerv1alpha1.ReservationPhaseFailed, "peering failed"
+	reconcile(3)
+	if agent.postCalls != 1 {
+		t.Errorf("bookings = %d, want 1: a failed booking is not retried", agent.postCalls)
+	}
+	if agent.deleteCalls != 1 {
+		t.Errorf("releases = %d, want 1: the failed booking is released", agent.deleteCalls)
+	}
+	if err := cl.Get(ctx, key, rr); err != nil {
+		t.Fatal(err)
+	}
+	if rr.Status.Phase != autoscalingv1alpha1.ResourceRequestFailed ||
+		rr.Status.Message != "booking failed at region-1: peering failed" {
+		t.Errorf("status = %s %q, want Failed with the provider and the reason", rr.Status.Phase, rr.Status.Message)
+	}
+}
+
 func TestResourceRequestWithoutAnAnswerIsRetried(t *testing.T) {
 	ctx := context.Background()
 	rr := &autoscalingv1alpha1.ResourceRequest{

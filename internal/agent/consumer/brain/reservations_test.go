@@ -127,3 +127,17 @@ func TestInFlightGatePerConsumer(t *testing.T) {
 		t.Errorf("settled consumer must move to p-dear, growable = %v", got)
 	}
 }
+
+func TestFailedBookingStopsGrowth(t *testing.T) {
+	full := notGrowable(map[string]bool{"p3": true}, []brokerapi.ReservationResponse{
+		resv("a", "p1", brokerv1alpha1.ReservationPhaseFailed),
+		resv("b", "p2", brokerv1alpha1.ReservationPhasePeered),
+		resv("c", "p2", brokerv1alpha1.ReservationPhaseReleased),
+	})
+	if !full["p1"] || full["p2"] || !full["p3"] {
+		t.Errorf("not growable = %v, want p1 (failed booking) and p3 (already full)", full)
+	}
+	if got := notGrowable(nil, nil); got == nil {
+		t.Error("notGrowable(nil, nil) = nil, want an empty set")
+	}
+}

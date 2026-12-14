@@ -187,7 +187,7 @@ func (b *Brain) NodeGroupsFor(
 		Consumer:          consumer,
 		LatencyBound:      bound,
 		MeasuredLatencyMs: measured,
-		Full:              b.full.Snapshot(),
+		Full:              notGrowable(b.full.Snapshot(), resvs.Reservations),
 		Sizer:             b.opts.Sizer,
 	})
 	if len(estimated) > 0 {

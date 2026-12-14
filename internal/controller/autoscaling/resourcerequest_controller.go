@@ -229,7 +229,7 @@ func (r *ResourceRequestReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	// A booking the broker refused (with a reason) is reported and not tried
 	// again: decided on 25 Nov ("a refused booking: report it and stop").
-	if rr.Status.Phase == autoscalingv1alpha1.ResourceRequestFailed && strings.HasPrefix(rr.Status.Message, refusedPrefix) {
+	if rr.Status.Phase == autoscalingv1alpha1.ResourceRequestFailed && stopped(rr.Status.Message) {
 		return ctrl.Result{}, nil
 	}
 
@@ -439,8 +439,57 @@ func (r *ResourceRequestReconciler) book(
 	return r.setReserved(ctx, rr, ids, group.ProviderClusterID, count)
 }
 
-// refusedPrefix starts the message of a request whose booking was refused.
-const refusedPrefix = "refused by "
+// refusedPrefix starts the message of a request whose booking was refused;
+// failedPrefix, of one whose accepted booking failed before its node existed.
+// Both end the request: it is not tried again (decided on 25 Nov).
+const (
+	refusedPrefix = "refused by "
+	failedPrefix  = "booking failed at "
+)
+
+// stopped reports whether a Failed request's message says it must not be
+// tried again.
+func stopped(msg string) bool {
+	return strings.HasPrefix(msg, refusedPrefix) || strings.HasPrefix(msg, failedPrefix)
+}
+
+// reservationStatus is the optional part of a ReservationClient that reads
+// one booking's state (*agentclient.Client has it).
+type reservationStatus interface {
+	GetReservation(ctx context.Context, reservationID string) (*brokerapi.ReservationResponse, error)
+}
+
+// failedBooking checks the request's bookings at the broker. When one has
+// failed, the request's bookings are released and it turns Failed with the
+// broker's reason, and is not tried again (failed=true). A booking that cannot
+// be read is not counted as failed: the request keeps waiting.
+func (r *ResourceRequestReconciler) failedBooking(
+	ctx context.Context, rr *autoscalingv1alpha1.ResourceRequest, ids []string,
+) (bool, error) {
+	st, ok := r.Agent.(reservationStatus)
+	if !ok {
+		return false, nil
+	}
+	for _, id := range ids {
+		resp, err := st.GetReservation(ctx, id)
+		if err != nil || resp.Status != brokerv1alpha1.ReservationPhaseFailed {
+			continue
+		}
+		for _, held := range ids {
+			if _, derr := r.Agent.DeleteReservation(ctx, held); derr != nil && !agentclient.IsNotFound(derr) {
+				ctrl.LoggerFrom(ctx).Info("releasing a failed request's booking failed", "reservationId", held, "err", derr.Error())
+			}
+		}
+		reason := resp.Message
+		if reason == "" {
+			reason = "the booking failed"
+		}
+		msg := failedPrefix + rr.Status.ProviderClusterID + ": " + reason
+		rr.Status.ReservationID, rr.Status.ReservationIDs = "", nil
+		return true, r.writePhase(ctx, rr, autoscalingv1alpha1.ResourceRequestFailed, msg, "", "", 0)
+	}
+	return false, nil
+}
 
 // refusal reports whether err is the broker refusing the booking with a
 // reason (no room, latency limit, expired offer, service unavailable), as
@@ -705,6 +754,11 @@ func (r *ResourceRequestReconciler) holdReservation(ctx context.Context, rr *aut
 		protected += n
 	}
 	if protected < len(ids) {
+		// A booking the broker accepted can still fail before its node
+		// exists (e.g. the peering step fails): report it and stop.
+		if failed, err := r.failedBooking(ctx, rr, ids); failed || err != nil {
+			return ctrl.Result{}, err
+		}
 		// Not every virtual node has materialised yet; check again shortly.
 		msg := "reserved on " + rr.Status.ProviderClusterID + "; waiting for the virtual node"
 		if len(ids) > 1 {

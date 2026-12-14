@@ -74,6 +74,7 @@ type Broker interface {
 	GetNodeGroups(ctx context.Context) (*brokerapi.NodeGroupListResponse, error)
 	PostReservation(ctx context.Context, reservationID string, req *brokerapi.ReservationRequest) (*brokerapi.ReservationResponse, error)
 	DeleteReservation(ctx context.Context, reservationID string) (*brokerapi.ReleaseResponse, error)
+	GetReservation(ctx context.Context, reservationID string) (*brokerapi.ReservationResponse, error)
 }
 
 type Prober interface {
@@ -234,6 +235,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /local/nodegroups", s.handleNodeGroups)
 	mux.HandleFunc("POST /local/reservations", s.handleReservationCreate)
 	mux.HandleFunc("DELETE /local/reservations/{id}", s.handleReservationDelete)
+	mux.HandleFunc("GET /local/reservations/{id}", s.handleReservationGet)
 	mux.HandleFunc("GET /local/virtual-nodes", s.handleVirtualNodes)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
@@ -870,6 +872,24 @@ func (s *Server) handleReservationDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	resp, err := s.client.DeleteReservation(r.Context(), id)
+	if err != nil {
+		s.writeError(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, resp)
+}
+
+// handleReservationGet returns one booking's current state, from the broker
+// that holds it, so the gRPC server can tell a booking that failed after it
+// was accepted from one still on its way.
+func (s *Server) handleReservationGet(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		s.writeRawError(w, http.StatusBadRequest, brokerapi.ErrCodeInvalidRequest,
+			"reservation id is required")
+		return
+	}
+	resp, err := s.client.GetReservation(r.Context(), id)
 	if err != nil {
 		s.writeError(w, err)
 		return

@@ -17,8 +17,26 @@ limitations under the License.
 package brain
 
 import (
+	brokerv1alpha1 "github.com/netgroup-polito/federation-autoscaler/api/broker/v1alpha1"
 	brokerapi "github.com/netgroup-polito/federation-autoscaler/internal/broker/api"
 )
+
+// notGrowable adds to full every provider holding one of this consumer's
+// bookings that failed: such a provider stays listed but cannot grow, so the
+// autoscaler does not keep booking it (a failed booking is reported and not
+// retried, as decided on 25 Nov). The broker keeps a failed booking for 15
+// minutes, so the provider can be tried again after that.
+func notGrowable(full map[string]bool, list []brokerapi.ReservationResponse) map[string]bool {
+	if full == nil {
+		full = map[string]bool{}
+	}
+	for _, r := range list {
+		if r.ProviderClusterID != "" && r.Status == brokerv1alpha1.ReservationPhaseFailed {
+			full[r.ProviderClusterID] = true
+		}
+	}
+	return full
+}
 
 // FromReservations derives the brain's view of this consumer's own bookings
 // from its reservation list (GET /api/v1/reservations):

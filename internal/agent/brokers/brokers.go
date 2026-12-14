@@ -333,6 +333,12 @@ func (p *Pool) owner(ctx context.Context, reservationID string) *agentclient.Cli
 	return p.home()
 }
 
+// GetReservation returns one booking's current state from the broker that
+// holds it.
+func (p *Pool) GetReservation(ctx context.Context, reservationID string) (*brokerapi.ReservationResponse, error) {
+	return p.owner(ctx, reservationID).GetReservation(ctx, reservationID)
+}
+
 // client returns the client for url, adding the broker to the Pool (saved,
 // and sent the last heartbeat) when it is new.
 func (p *Pool) client(ctx context.Context, url string) (*agentclient.Client, error) {
