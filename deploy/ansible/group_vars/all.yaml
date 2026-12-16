@@ -94,7 +94,7 @@ fa_brain: "central"
 
 k3s_version:          v1.32.5+k3s1
 cert_manager_version: v1.18.0
-liqo_version:         v1.1.2
+liqo_version:         v1.3.0
 
 # -----------------------------------------------------------------------------
 # Repo layout (used by tasks that apply kustomize overlays from the

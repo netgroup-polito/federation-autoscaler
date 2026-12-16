@@ -126,19 +126,27 @@
 # (one per K8s namespace, shared by every Reservation that lands here),
 # so the agent intentionally does NOT create it per-Reservation —
 # multiple in-flight peers to the same namespace would race on the same
-# CR. It has NO clusterSelector, which Liqo treats as "every peered
-# cluster", so federation offloading is enabled for `default`; the
-# per-Reservation ResourceSlice picks the specific provider.
+# CR. The per-Reservation ResourceSlice picks the specific provider.
 #
-# Do not add a selector, even one meant to match every virtual node
-# (liqo.io/type In virtual-node). Liqo v1.1.2 evaluates a non-empty
-# selector per VirtualNode and, for each one that does not match yet,
-# removes the whole cluster's namespace mapping. We run one VirtualNode
-# per chunk, so a just-created VirtualNode briefly flips the mapping off
-# and on: the provider-side namespace is deleted and recreated, and pods
-# offloaded in that window end up OffloadingAborted. An empty selector
-# short-circuits to "match" (clusterselector.go). Operators with workloads outside
-# `default` should stamp their own NSO in those namespaces.
+# An existing one is left as it is: an operator may have offloaded the
+# namespace already (operator-managed peering, fa_external_liqo_peer).
+#
+# The cluster selector depends on the installed Liqo version:
+#   - Liqo v1.0/v1.1: NO clusterSelector, which Liqo treats as "every
+#     peered cluster". Do not add one, even liqo.io/type In virtual-node:
+#     v1.1.2 evaluates a non-empty selector per VirtualNode and, for each
+#     one that does not match yet, removes the whole cluster's namespace
+#     mapping. We run one VirtualNode per chunk, so a just-created
+#     VirtualNode briefly flips the mapping off and on and pods offloaded
+#     in that window end up OffloadingAborted.
+#   - Newer Liqo (tested v1.3.0): an empty selector is rejected (the
+#     controller cannot even add its finalizer) and nothing is offloaded.
+#     Select on liqo.io/remote-cluster-id Exists, NOT liqo.io/type: while a
+#     new VirtualNode's Node does not exist yet, Liqo matches against a
+#     fake node carrying only liqo.io/remote-cluster-id, so liqo.io/type
+#     would fail and flip the mapping off and on exactly as above.
+# Operators with workloads outside `default` should stamp their own NSO in
+# those namespaces.
 #
 # podOffloadingStrategy: LocalAndRemote — Pods may run on the consumer's
 # OWN node first and only spill onto borrowed provider nodes when local
@@ -151,14 +159,32 @@
   delegate_to: localhost
   ansible.builtin.shell:
     cmd: |
-      cat <<'EOF' | kubectl --kubeconfig {{ cluster_kubeconfig }} apply -f -
+      set -eo pipefail
+      KC="kubectl --kubeconfig {{ cluster_kubeconfig }}"
+      if $KC -n default get namespaceoffloading offloading >/dev/null 2>&1; then
+        echo "NamespaceOffloading default/offloading already present, left as is"
+        exit 0
+      fi
+      img=$($KC -n liqo get deploy liqo-controller-manager -o jsonpath='{.spec.template.spec.containers[0].image}')
+      selector=""
+      case "${img##*:}" in
+        v1.0.*|v1.1.*) ;;
+        *) selector='  clusterSelector:
+          nodeSelectorTerms:
+          - matchExpressions:
+            - {key: liqo.io/remote-cluster-id, operator: Exists}' ;;
+      esac
+      $KC apply -f - <<EOF
       apiVersion: offloading.liqo.io/v1beta1
       kind: NamespaceOffloading
       metadata:
         name: offloading
         namespace: default
+        labels: {federation-autoscaler.io/managed: "true"}
       spec:
         namespaceMappingStrategy: DefaultName
         podOffloadingStrategy: LocalAndRemote
+      $selector
       EOF
+    executable: /bin/bash
   changed_when: true

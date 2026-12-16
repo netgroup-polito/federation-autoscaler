@@ -1,0 +1,22 @@
+# Liqo NamespaceOffloading for the `default` namespace on Liqo newer than v1.1
+# (tested v1.3.0), where an empty clusterSelector is rejected and nothing is
+# offloaded. Selects every remote cluster on liqo.io/remote-cluster-id, not
+# liqo.io/type: while a new VirtualNode's Node does not exist yet, Liqo matches
+# against a fake node carrying only liqo.io/remote-cluster-id, so liqo.io/type
+# would briefly not match and Liqo would remove the namespace mapping, aborting
+# pods already offloaded there. Otherwise the same as namespaceoffloading.yaml.
+apiVersion: offloading.liqo.io/v1beta1
+kind: NamespaceOffloading
+metadata:
+  name: offloading
+  namespace: default
+  labels:
+    federation-autoscaler.io/managed: "true"
+spec:
+  namespaceMappingStrategy: DefaultName
+  podOffloadingStrategy: LocalAndRemote
+  clusterSelector:
+    nodeSelectorTerms:
+    - matchExpressions:
+      - key: liqo.io/remote-cluster-id
+        operator: Exists

@@ -69,10 +69,10 @@ type VirtualNodeStateSpec struct {
 	ResourceSliceName string `json:"resourceSliceName,omitempty"`
 
 	// NodeGroupID is the gRPC-server-generated node-group identifier this
-	// chunk belongs to (one node group per provider × chunk type).
-	// +required
-	// +kubebuilder:validation:MinLength=1
-	NodeGroupID string `json:"nodeGroupId"`
+	// chunk belongs to (one node group per provider × chunk type). Empty for
+	// the node of an Amount reservation, which is in no node group.
+	// +optional
+	NodeGroupID string `json:"nodeGroupId,omitempty"`
 
 	// ChunkIndex is the position of this chunk inside its reservation
 	// (0-based). Together with ReservationID it uniquely identifies a chunk.

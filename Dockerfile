@@ -21,7 +21,7 @@
 # inside the build, since some hosts (eg. CrownLabs) blackhole the daemon's
 # egress to GitHub Releases.
 ARG COMPONENT
-ARG LIQOCTL_BIN=bin/liqoctl-v1.1.2-linux-amd64/liqoctl
+ARG LIQOCTL_BIN=bin/liqoctl-v1.3.0-linux-amd64/liqoctl
 
 FROM golang:1.24 AS builder
 ARG TARGETOS

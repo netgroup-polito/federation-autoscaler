@@ -79,8 +79,8 @@ spec:
               nodeGroupId:
                 description: |-
                   NodeGroupID is the gRPC-server-generated node-group identifier this
-                  chunk belongs to (one node group per provider × chunk type).
-                minLength: 1
+                  chunk belongs to (one node group per provider × chunk type). Empty for
+                  the node of an Amount reservation, which is in no node group.
                 type: string
               providerClusterId:
                 description: |-
@@ -126,7 +126,6 @@ spec:
                 type: object
             required:
             - chunkIndex
-            - nodeGroupId
             - providerClusterId
             - providerLiqoClusterId
             - reservationId

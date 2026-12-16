@@ -36,7 +36,7 @@ does) — you do **not** need to pre-install them. Each installs what it needs:
 | `consumer-up.sh` | `kubectl`, `openssl`, `tar`, `liqoctl`, `helm`, `git` |
 | `mock-up.sh` | `kubectl` |
 
-(`kubectl` v1.32.5 and `liqoctl` v1.1.2 are fetched to `/usr/local/bin`; `helm`
+(`kubectl` v1.32.5 and `liqoctl` v1.3.0 are fetched to `/usr/local/bin`; `helm`
 via the official installer; `openssl`/`tar`/`git` via `apt`. Override versions
 with `KUBECTL_VERSION` / `LIQOCTL_VERSION` env vars.)
 

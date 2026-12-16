@@ -58,7 +58,7 @@ DOCKER_BUILD_FLAGS ?=
 # reliably) and COPY it in, rather than curling inside the Docker build
 # (the docker daemon's egress on some hosts — eg. CrownLabs — silently
 # blackholes github.com Releases).
-LIQOCTL_VERSION ?= v1.1.2
+LIQOCTL_VERSION ?= v1.3.0
 LIQOCTL_OS      ?= linux
 LIQOCTL_ARCH    ?= amd64
 LIQOCTL_BIN_DIR := bin/liqoctl-$(LIQOCTL_VERSION)-$(LIQOCTL_OS)-$(LIQOCTL_ARCH)

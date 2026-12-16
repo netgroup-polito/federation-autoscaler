@@ -239,9 +239,9 @@ The expander is deliberately **not** `price`. Provider selection belongs to the 
 
 ### 4.6 Liqo (consumer and provider clusters)
 
-Upstream, unmodified. Provides peering (network + identity) and virtual nodes. Resources used: `ResourceSlice` (created by the Consumer Agent, one per reservation; the slice name becomes the virtual-node name), `VirtualNode`/`v1.Node` (materialised by Liqo), `ForeignCluster` (the peering record; its leftover shell is deleted on last-chunk unpeer), and `NamespaceOffloading` (the operator-stamped per-namespace singleton that lets pods actually run on virtual nodes). Peering is on demand: established the first time a consumer borrows from a given provider, torn down when the last chunk goes back.
+Upstream, unmodified. Provides peering (network + identity) and virtual nodes. Resources used: `ResourceSlice` (created by the Consumer Agent, one per reservation; the slice name becomes the virtual-node name), `VirtualNode`/`v1.Node` (materialised by Liqo), `ForeignCluster` (the peering record; its leftover shell is deleted on last-chunk unpeer), and `NamespaceOffloading` (the operator-stamped per-namespace singleton that lets pods actually run on virtual nodes; the deploy scripts create one for `default` only when none exists, with no cluster selector on Liqo v1.0/v1.1 and with `liqo.io/remote-cluster-id Exists` on newer Liqo, which rejects an empty one; not `liqo.io/type`, which a just-created virtual node lacks while Liqo evaluates the selector, so the mapping would flip and abort offloaded pods). Target version: Liqo v1.3.0, matching the `liqoctl` bundled in the agent image (`LIQOCTL_VERSION`). Peering is on demand: established the first time a consumer borrows from a given provider, torn down when the last chunk goes back.
 
-> **Implemented in:** upstream Liqo (see `../liqo/`); shelled out to via `liqoctl` from the two agents; the materialised `v1.Node` is observed by `internal/controller/autoscaling/virtualnodestate_controller.go`.
+> **Implemented in:** upstream Liqo (see `../liqo/`); shelled out to via `liqoctl` from the two agents; the materialised `v1.Node` is observed by `internal/controller/autoscaling/virtualnodestate_controller.go`; the `NamespaceOffloading` stamp in `deploy/ansible/roles/fa_consumer/tasks/main.yaml` and `deploy/standalone/consumer-up.sh` (+ `manifests/namespaceoffloading*.yaml`).
 
 ---
 
@@ -412,7 +412,7 @@ The manual reservation described in §5. Spec: `resources` (what to borrow), plu
 
 ### 6.5 VirtualNodeState (consumer)
 
-One per reservation, created by the Consumer Agent's Peer handler, projected by a reconciler in the gRPC server. Spec records the reservation, node group, provider, and `resourceSliceName` (which **is** the future node name). The reconciler watches the cluster-scoped `v1.Node` of that name (falling back to the provider's Liqo cluster ID) and projects it onto status: node absent → `Creating`, Ready → `Running` (copying `providerID` and allocatable), deleting → `Deleting`, plus `Failed`. This projection is what `NodeGroupNodes` and `GET /local/virtual-nodes` serve.
+One per reservation, created by the Consumer Agent's Peer handler, projected by a reconciler in the gRPC server. Spec records the reservation, node group, provider, and `resourceSliceName` (which **is** the future node name). The node of an Amount reservation has no node group (`nodeGroupId` empty; the Peer instruction carries `amount`), so the Cluster Autoscaler never counts it or takes its size as a group's template. The reconciler watches the cluster-scoped `v1.Node` of that name (falling back to the provider's Liqo cluster ID) and projects it onto status: node absent → `Creating`, Ready → `Running` (copying `providerID` and allocatable), deleting → `Deleting`, plus `Failed`. This projection is what `NodeGroupNodes` and `GET /local/virtual-nodes` serve.
 
 ### 6.6 ProviderInstruction and ReservationInstruction (central)
 

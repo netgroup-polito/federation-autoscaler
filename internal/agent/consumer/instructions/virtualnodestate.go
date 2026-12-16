@@ -66,7 +66,13 @@ func ensureVirtualNodeState(
 	if in == nil {
 		return fmt.Errorf("nil instruction")
 	}
-	chunkType := deriveChunkType(in.ResourceSliceResources)
+	// An Amount reservation's node belongs to no node group (as in
+	// brain.FromReservations): otherwise the Cluster Autoscaler would take
+	// its size as the group's template and refuse pods a chunk can hold.
+	nodeGroupID := ""
+	if !in.Amount {
+		nodeGroupID = nodeGroupIDFor(in.ProviderClusterID, deriveChunkType(in.ResourceSliceResources))
+	}
 	vns := &autoscalingv1alpha1.VirtualNodeState{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      virtualNodeStateName(in.ReservationID),
@@ -79,7 +85,7 @@ func ensureVirtualNodeState(
 			ProviderClusterID:     in.ProviderClusterID,
 			ProviderLiqoClusterID: in.ProviderLiqoClusterID,
 			ResourceSliceName:     sliceName,
-			NodeGroupID:           nodeGroupIDFor(in.ProviderClusterID, chunkType),
+			NodeGroupID:           nodeGroupID,
 			ChunkIndex:            0,
 			ReservationID:         in.ReservationID,
 			Resources:             in.ResourceSliceResources,

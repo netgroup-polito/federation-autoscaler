@@ -40,8 +40,8 @@ kubectl -n "$NAMESPACE" delete deploy/cluster-autoscaler sa/cluster-autoscaler \
   secret/cluster-autoscaler-cloud-config --ignore-not-found
 kubectl delete clusterrolebinding/cluster-autoscaler --ignore-not-found
 
-log "Deleting Liqo NamespaceOffloading (default namespace)"
-kubectl delete -f "${FA_STANDALONE_DIR}/manifests/namespaceoffloading.yaml" --ignore-not-found
+log "Deleting the Liqo NamespaceOffloading consumer-up.sh created (default namespace)"
+kubectl -n default delete namespaceoffloading -l federation-autoscaler.io/managed=true --ignore-not-found
 
 if [[ -z "$SKIP_LIQO_DASHBOARD" ]] && command -v helm >/dev/null 2>&1; then
   log "Uninstalling the Liqo dashboard"

@@ -11,6 +11,12 @@
 # and on while a new VirtualNode appears (we run one per chunk), deleting the
 # provider-side namespace and aborting pods offloaded in that window.
 #
+# This file is for Liqo v1.0/v1.1. Newer Liqo (tested v1.3.0) rejects an empty
+# selector, so consumer-up.sh applies namespaceoffloading-selector.yaml there.
+# consumer-up.sh leaves an existing NamespaceOffloading alone (an operator may
+# have offloaded the namespace already) and consumer-down.sh deletes only the
+# one it created (label federation-autoscaler.io/managed).
+#
 # Applied verbatim (no substitution). Workloads outside `default` need their own
 # NamespaceOffloading in those namespaces.
 apiVersion: offloading.liqo.io/v1beta1
@@ -18,6 +24,8 @@ kind: NamespaceOffloading
 metadata:
   name: offloading
   namespace: default
+  labels:
+    federation-autoscaler.io/managed: "true"
 spec:
   namespaceMappingStrategy: DefaultName
   podOffloadingStrategy: LocalAndRemote

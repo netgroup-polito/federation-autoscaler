@@ -71,7 +71,7 @@ REEVAL_INTERVAL=""  # optional feature-7 re-eval interval, e.g. "5m"; empty ⇒ 
 
 # Tool versions — keep in lock-step with deploy/ansible/README.md.
 KUBECTL_VERSION="v1.32.5"
-LIQOCTL_VERSION="v1.1.2"
+LIQOCTL_VERSION="v1.3.0"
 
 # -----------------------------------------------------------------------------
 # Helpers

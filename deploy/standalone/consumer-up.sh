@@ -293,8 +293,16 @@ else
       -e "s#__SCALE_DOWN_UNNEEDED_TIME__#${SCALE_DOWN_UNNEEDED_TIME}#g" \
       "${FA_STANDALONE_DIR}/manifests/cluster-autoscaler.yaml" | kubectl apply -f -
 fi
-log "Stamping Liqo NamespaceOffloading for the default namespace"
-kubectl apply -f "${FA_STANDALONE_DIR}/manifests/namespaceoffloading.yaml"
+if kubectl -n default get namespaceoffloading offloading >/dev/null 2>&1; then
+  log "Liqo NamespaceOffloading for the default namespace already present, left as is"
+else
+  log "Stamping Liqo NamespaceOffloading for the default namespace"
+  liqo_image=$(kubectl -n liqo get deploy liqo-controller-manager -o jsonpath='{.spec.template.spec.containers[0].image}')
+  case "${liqo_image##*:}" in
+    v1.0.*|v1.1.*) kubectl apply -f "${FA_STANDALONE_DIR}/manifests/namespaceoffloading.yaml" ;;
+    *)             kubectl apply -f "${FA_STANDALONE_DIR}/manifests/namespaceoffloading-selector.yaml" ;;
+  esac
+fi
 
 # 9. Restart the agent (to pick up agent-config) and wait for everything.
 kubectl -n "$NAMESPACE" rollout restart deploy/agent

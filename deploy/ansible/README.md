@@ -89,8 +89,8 @@ curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack
 sudo install -m0755 kustomize /usr/local/bin/kustomize
 rm kustomize
 
-# liqoctl v1.1.2 (must match the version bundled in the agent image)
-curl -fsSL "https://github.com/liqotech/liqo/releases/download/v1.1.2/liqoctl-linux-amd64.tar.gz" | tar -xz -C /tmp
+# liqoctl v1.3.0 (must match the version bundled in the agent image)
+curl -fsSL "https://github.com/liqotech/liqo/releases/download/v1.3.0/liqoctl-linux-amd64.tar.gz" | tar -xz -C /tmp
 sudo install -m0755 /tmp/liqoctl /usr/local/bin/liqoctl
 
 # helm v3 and git (02-deploy installs the Liqo dashboard chart from a git checkout)

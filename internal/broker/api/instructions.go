@@ -140,6 +140,7 @@ func (s *Server) collectInstructionsForCaller(
 			if resv, err := s.getReservation(ctx, ri.Spec.ReservationID); err == nil {
 				view.ResourceSliceResources = resv.Spec.Resources
 				view.Namespaces = resv.Spec.Namespaces
+				view.Amount = resv.Spec.Amount
 			} else if !apierrors.IsNotFound(err) {
 				s.log.Info("reservation lookup failed during instruction decoration",
 					"err", err.Error(), "reservationId", ri.Spec.ReservationID)

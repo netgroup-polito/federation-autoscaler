@@ -592,6 +592,9 @@ type InstructionView struct {
 	ResourceSliceResources corev1.ResourceList `json:"resourceSliceResources,omitempty"`
 	ResourceSliceNames     []string            `json:"resourceSliceNames,omitempty"` // populated for Unpeer
 	Namespaces             []string            `json:"namespaces,omitempty"`
+	// Amount marks a Peer for an Amount reservation (any CPU and memory
+	// amount): its node is not part of a Cluster Autoscaler node group.
+	Amount bool `json:"amount,omitempty"`
 
 	// Issued / Expires bracket the validity window. The Broker re-emits an
 	// instruction on every poll until the agent reports a result (Enforced).

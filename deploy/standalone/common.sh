@@ -114,7 +114,7 @@ use_kubeconfig() { if [[ -n "${1:-}" ]]; then export KUBECONFIG="$1"; fi; }
 
 # Tool versions installed when missing (kept in lock-step with deploy/ansible).
 KUBECTL_VERSION="${KUBECTL_VERSION:-v1.32.5}"
-LIQOCTL_VERSION="${LIQOCTL_VERSION:-v1.1.2}"
+LIQOCTL_VERSION="${LIQOCTL_VERSION:-v1.3.0}"
 
 _APT_UPDATED=""
 _apt_install() {
