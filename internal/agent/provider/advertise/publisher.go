@@ -752,6 +752,7 @@ func (p *Publisher) writeOffer(ctx context.Context, req *brokerapi.Advertisement
 	if v := terms.ValiditySeconds; v > 0 && v <= catalog.MaxValiditySeconds {
 		offer.ValiditySeconds = v
 	}
+	offer.Extra = offerterms.ExtraFromOther(terms.Other)
 	offer.CapacityLevels = capacityLevels(offer.Available, req.Resources)
 	if p.levelsOnly {
 		offer.Available = nil

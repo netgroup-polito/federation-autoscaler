@@ -245,6 +245,9 @@ func (r *ResourceRequestReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			// Not "no capacity": the agent's AI is still deciding.
 			return r.setWaiting(ctx, &rr, resp.Waiting)
 		}
+		if resp.NoMatch != "" {
+			return r.setPending(ctx, &rr, resp.NoMatch)
+		}
 		if b := rr.Spec.LatencyBound; b != nil {
 			return r.setPending(ctx, &rr, fmt.Sprintf("no provider with enough free capacity within %d ms yet", b.MaxLatencyMs))
 		}

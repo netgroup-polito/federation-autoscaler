@@ -52,7 +52,9 @@ fa_ollama_timeout: "120s"
 # (OpenAI-style, served by Ollama, vLLM and KubeAI; the URL may end in /v1).
 fa_llm_api: "openai"
 # What the AI does for a plain-language request: "rank" (the model ranks the
-# providers) or "fields" (the model only reads the text; code ranks).
+# providers), "fields" (the model only reads the text; code ranks) or "trained"
+# (the models fine-tuned for this project: fa_ollama_model is the consumer's
+# and fa_provider_ollama_model the provider's).
 fa_ai_job: "fields"
 
 # The consumer's AI on its own cluster (roadmap step 24): with fa_kubeai true,
@@ -187,8 +189,10 @@ fa_region_disclose_site: false
 # Per provider host: the local AI behind the provider console's offer panel
 # (an offer written in plain words becomes the provider's settings), e.g. the
 # lab's host Ollama "http://192.168.122.1:11434" or a KubeAI URL. Empty: the
-# panel reads the text with fixed patterns. Uses fa_ollama_model and fa_llm_api.
+# panel reads the text with fixed patterns. Uses fa_provider_ollama_model (the
+# consumers' model unless set) and fa_llm_api.
 fa_provider_ollama_url: ""
+fa_provider_ollama_model: "{{ fa_ollama_model }}"
 
 # Where to drop the fetched kubeconfigs on the control host. Each cluster
 # gets ~/.kube/<cluster_id>.yaml. These are what `kubectl --kubeconfig`

@@ -40,14 +40,19 @@ import (
 // fields (Intent), and RankByIntent filters and ranks the providers in code.
 // The question is one short sentence, so a much smaller model is enough, and
 // the ranking is exact and the same every time.
+//
+// JobTrained is for the models fine-tuned for this project (see trained.go):
+// the consumer's model reads the request and chooses among the offers itself,
+// the provider's model splits an offer into fixed fields and free text.
 const (
-	JobRank   = "rank"
-	JobFields = "fields"
+	JobRank    = "rank"
+	JobFields  = "fields"
+	JobTrained = "trained"
 )
 
 // ValidJob reports whether job is one the agent knows ("" means JobRank).
 func ValidJob(job string) bool {
-	return job == "" || job == JobRank || job == JobFields
+	return job == "" || job == JobRank || job == JobFields || job == JobTrained
 }
 
 // The preferences an Intent can carry, one at most.

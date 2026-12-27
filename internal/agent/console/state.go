@@ -99,6 +99,8 @@ type offerState struct {
 	SLA               string  `json:"sla,omitempty"`
 	ExpectedLatencyMs float64 `json:"expectedLatencyMs,omitempty"`
 	GuaranteedHours   float64 `json:"guaranteedHours,omitempty"`
+	// Other is what the offer says beyond the fields.
+	Other []string `json:"other,omitempty"`
 }
 
 // handleState returns the current settings so the UI can pre-fill its controls.
@@ -147,6 +149,7 @@ func (s *Server) readOfferState(ctx context.Context) offerState {
 		Region:    s.readConfigMapKey(ctx, agentConfigMap, "regionId"),
 		Currency:  t.Currency,
 		SLA:       t.SLA,
+		Other:     t.Other,
 	}
 	if t.ExpectedLatencyMs != nil {
 		o.ExpectedLatencyMs = *t.ExpectedLatencyMs

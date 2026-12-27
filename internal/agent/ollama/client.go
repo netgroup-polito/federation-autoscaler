@@ -86,6 +86,9 @@ type Options struct {
 	// to the model on that provider's entry; an absent or non-finite value is
 	// left out.
 	MeasuredLatencyMs map[string]float64
+	// Trained says the model is one fine-tuned for this project, so the
+	// client asks it the questions it was trained on (see trained.go).
+	Trained bool
 }
 
 // Client calls a local Ollama instance to select a provider. Safe for
@@ -137,6 +140,10 @@ func NewWithOptions(baseURL, model string, opts Options) *Client {
 // before the configured timeout.
 func (c *Client) Timeout() time.Duration { return c.timeout }
 
+// Trained reports whether the client talks to a model fine-tuned for this
+// project. A nil client does not.
+func (c *Client) Trained() bool { return c != nil && c.opts.Trained }
+
 // WithConsumerLocation returns a copy of the client that sends loc as the
 // consumer location, for a caller that only learns where it is at run time.
 // The receiver is not modified, so one shared client stays safe to use
@@ -166,6 +173,8 @@ type ollamaRequest struct {
 	Format string `json:"format"`
 	Stream bool   `json:"stream"`
 	Think  *bool  `json:"think,omitempty"`
+	// Options are the runtime settings of an exact question (Trace.Exact).
+	Options map[string]any `json:"options,omitempty"`
 }
 
 // noThinking is the value sent to switch a thinking model's reasoning off.
@@ -240,6 +249,12 @@ type Trace struct {
 	// what the caller acts on. UnknownIDs are the ones removed.
 	Ranked     []string `json:"ranked,omitempty"`
 	UnknownIDs []string `json:"unknownIds,omitempty"`
+	// Reason is a trained model's short account of its choice.
+	Reason string `json:"reason,omitempty"`
+	// Exact asks for the most likely answer and nothing random. It must be
+	// sent: with the OpenAI-style API, Ollama ignores the model's own
+	// temperature and uses 1 when the request states none.
+	Exact bool `json:"exact,omitempty"`
 	// SingleCandidate is true when only one provider had capacity and the
 	// model was therefore not called at all.
 	SingleCandidate bool      `json:"singleCandidate"`
@@ -367,6 +382,8 @@ type openAIRequest struct {
 	Stream             bool              `json:"stream"`
 	ReasoningEffort    string            `json:"reasoning_effort,omitempty"`
 	ChatTemplateKwargs map[string]any    `json:"chat_template_kwargs,omitempty"`
+	Temperature        *float64          `json:"temperature,omitempty"`
+	MaxTokens          int               `json:"max_tokens,omitempty"`
 }
 
 type openAIMessage struct {
@@ -402,7 +419,7 @@ func (c *Client) endpoint(trace *Trace) (string, any) {
 		if strings.HasSuffix(c.baseURL, "/v1") {
 			url = c.baseURL + "/chat/completions"
 		}
-		return url, openAIRequest{
+		req := openAIRequest{
 			Model: c.model,
 			Messages: []openAIMessage{
 				{Role: "system", Content: trace.SystemPrompt},
@@ -412,8 +429,12 @@ func (c *Client) endpoint(trace *Trace) (string, any) {
 			ReasoningEffort:    c.reasoningEffort(),
 			ChatTemplateKwargs: map[string]any{"enable_thinking": false},
 		}
+		if trace.Exact {
+			req.Temperature, req.MaxTokens = new(float64), maxAnswerTokens
+		}
+		return url, req
 	}
-	return c.baseURL + "/api/generate", ollamaRequest{
+	req := ollamaRequest{
 		Model:  c.model,
 		System: trace.SystemPrompt,
 		Prompt: trace.UserPrompt,
@@ -421,6 +442,10 @@ func (c *Client) endpoint(trace *Trace) (string, any) {
 		Stream: false,
 		Think:  &noThinking,
 	}
+	if trace.Exact {
+		req.Options = map[string]any{"temperature": 0, "num_predict": maxAnswerTokens}
+	}
+	return c.baseURL + "/api/generate", req
 }
 
 // decode reads one answer for the client's API into the Ollama-shaped

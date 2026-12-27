@@ -28,6 +28,7 @@ import (
 
 	autoscalingv1alpha1 "github.com/netgroup-polito/federation-autoscaler/api/autoscaling/v1alpha1"
 	brokerv1alpha1 "github.com/netgroup-polito/federation-autoscaler/api/broker/v1alpha1"
+	"github.com/netgroup-polito/federation-autoscaler/internal/agent/offerterms"
 	brokerapi "github.com/netgroup-polito/federation-autoscaler/internal/broker/api"
 	"github.com/netgroup-polito/federation-autoscaler/internal/broker/chunk"
 	"github.com/netgroup-polito/federation-autoscaler/internal/catalog"
@@ -119,8 +120,8 @@ func nodeGroups(in Input) (brokerapi.NodeGroupListResponse, []string) {
 		InFlight:       in.InFlight,
 		Sizer:          sizer,
 	})
-	// The guaranteed time and the capacity levels have no place on a
-	// ClusterAdvertisement, so they are copied from each provider's lead site
+	// The guaranteed time, the capacity levels and the offer's texts have no
+	// place on a ClusterAdvertisement, so they are copied from each provider's lead site
 	// straight onto its view.
 	for i := range resp.NodeGroups {
 		if lead, ok := leads[resp.NodeGroups[i].ProviderClusterID]; ok {
@@ -128,9 +129,26 @@ func nodeGroups(in Input) (brokerapi.NodeGroupListResponse, []string) {
 			if levelsOnly(lead) {
 				resp.NodeGroups[i].CapacityLevels = lead.CapacityLevels
 			}
+			resp.NodeGroups[i].Offer = offerInfo(lead)
 		}
 	}
 	return resp, estimated
+}
+
+// offerInfo is what only the AI and people read of an offer; nil when it
+// states none of it.
+func offerInfo(o catalog.Offer) *brokerapi.OfferInfo {
+	info := brokerapi.OfferInfo{
+		Provider:       o.Provider,
+		Currency:       o.Currency,
+		SLA:            o.SLA,
+		CapacityLevels: o.CapacityLevels,
+		Other:          offerterms.OtherFromExtra(o.Extra),
+	}
+	if info.Provider == "" && info.Currency == "" && info.SLA == "" && len(info.CapacityLevels) == 0 && len(info.Other) == 0 {
+		return nil
+	}
+	return &info
 }
 
 // guaranteedSeconds turns an offer's validitySeconds into the view's field.

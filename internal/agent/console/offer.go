@@ -76,6 +76,8 @@ type offerPreview struct {
 	SLA               string  `json:"sla,omitempty"`
 	ExpectedLatencyMs float64 `json:"expectedLatencyMs,omitempty"`
 	GuaranteedHours   float64 `json:"guaranteedHours,omitempty"`
+	// Other is what the offer says beyond the fields, published as written.
+	Other []string `json:"other,omitempty"`
 }
 
 // missingCurrency names the required term in offerTextResponse.Missing.
@@ -188,6 +190,7 @@ func (s *Server) previewOffer(ctx context.Context, set ollama.OfferSettings) (of
 		CPUShare:      caps["cpu"],
 		MemoryShare:   caps["memory"],
 		SLA:           terms.SLA,
+		Other:         terms.Other,
 	}
 	if terms.ExpectedLatencyMs != nil {
 		p.ExpectedLatencyMs = *terms.ExpectedLatencyMs
@@ -225,6 +228,9 @@ func (s *Server) previewOffer(ctx context.Context, set ollama.OfferSettings) (of
 	}
 	if set.GuaranteedHours != nil {
 		p.GuaranteedHours = *set.GuaranteedHours
+	}
+	if set.Other != nil {
+		p.Other = set.Other
 	}
 
 	// Prices are optional (a provider may have none, and a missing price is
@@ -283,6 +289,11 @@ func (s *Server) applyOffer(ctx context.Context, set ollama.OfferSettings) error
 	if set.GuaranteedHours != nil {
 		secs := int(math.Round(*set.GuaranteedHours * 3600))
 		terms["validitySeconds"] = min(secs, catalog.MaxValiditySeconds)
+	}
+	// The free text always follows the approved offer: a promise the new
+	// text no longer makes must not stay in the catalog.
+	if set.Other != nil {
+		terms["other"] = set.Other
 	}
 	if err := s.mergeYAML(ctx, offerterms.ConfigMap, offerterms.Key, terms); err != nil {
 		return fmt.Errorf("write %s: %w", offerterms.ConfigMap, err)

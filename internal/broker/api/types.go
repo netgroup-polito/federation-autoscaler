@@ -440,6 +440,25 @@ type NodeGroupView struct {
 	// from the levels, and the region's orchestrator accepts or refuses the
 	// exact amount at booking time (see RegionDecides and GroupFits).
 	CapacityLevels map[corev1.ResourceName]string `json:"capacityLevels,omitempty"`
+	// Offer is what else the provider's catalog offer states (local mode
+	// only), for the ConsumerChoice AI strategy. Informational.
+	Offer *OfferInfo `json:"offer,omitempty"`
+}
+
+// OfferInfo is the part of a catalog offer that only an AI or a person reads.
+type OfferInfo struct {
+	// Provider is the provider's name.
+	Provider string `json:"provider,omitempty"`
+	// Currency of the unit prices.
+	Currency string `json:"currency,omitempty"`
+	// SLA is the service level.
+	SLA string `json:"sla,omitempty"`
+	// CapacityLevels are the offer's levels, also when it carries exact
+	// amounts too. Unlike NodeGroupView.CapacityLevels they say nothing about
+	// who decides a booking.
+	CapacityLevels map[corev1.ResourceName]string `json:"capacityLevels,omitempty"`
+	// Other is the provider's free text and any extra, as "name=value".
+	Other []string `json:"other,omitempty"`
 }
 
 type NodeGroupListResponse struct {
@@ -463,7 +482,12 @@ type NodeGroupListResponse struct {
 	// ConsumerChoice policy yet (WaitingPolicyApplying). Set only by the
 	// Consumer Agent's local API; a caller should ask again in a few seconds
 	// instead of concluding there is no capacity.
-	Waiting         string      `json:"waiting,omitempty"`
+	Waiting string `json:"waiting,omitempty"`
+	// NoMatch, when not empty, says that the consumer's local AI found no
+	// provider that meets the request, and why. Providers may have room: the
+	// request asks for something none of them offers. Set only by the
+	// Consumer Agent.
+	NoMatch         string      `json:"noMatch,omitempty"`
 	Generation      int64       `json:"generation"`
 	ServedAt        metav1.Time `json:"servedAt"`
 	CacheAgeSeconds int32       `json:"cacheAgeSeconds"`

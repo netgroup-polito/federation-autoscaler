@@ -149,7 +149,8 @@ type Options struct {
 	LLMAPI string
 
 	// AIJob is what the AI does for a plain-language request: ollama.JobRank
-	// (the default when empty) or ollama.JobFields. See localapi.Options.AIJob.
+	// (the default when empty), ollama.JobFields or ollama.JobTrained. See
+	// localapi.Options.AIJob.
 	AIJob string
 
 	// Namespace is where the consumer agent creates the kubeconfig
@@ -301,7 +302,7 @@ func Run(ctx context.Context, opts Options) error {
 	var ollamaClient *ollama.Client
 	if opts.OllamaURL != "" {
 		ollamaClient = ollama.NewWithOptions(opts.OllamaURL, opts.OllamaModel,
-			ollama.Options{API: opts.LLMAPI, Timeout: opts.OllamaTimeout})
+			ollama.Options{API: opts.LLMAPI, Timeout: opts.OllamaTimeout, Trained: opts.AIJob == ollama.JobTrained})
 		logger.Info("ConsumerChoice AI client configured",
 			"ollamaURL", opts.OllamaURL, "model", opts.OllamaModel, "api", opts.LLMAPI, "job", opts.AIJob, "timeout", opts.OllamaTimeout)
 	}
@@ -418,7 +419,8 @@ func validate(o Options) error {
 	case o.Probe == nil:
 		return errors.New("consumer: Probe is required")
 	case !ollama.ValidJob(o.AIJob):
-		return fmt.Errorf("consumer: AIJob must be %q or %q, got %q", ollama.JobRank, ollama.JobFields, o.AIJob)
+		return fmt.Errorf("consumer: AIJob must be %q, %q or %q, got %q",
+			ollama.JobRank, ollama.JobFields, ollama.JobTrained, o.AIJob)
 	case !ollama.ValidAPI(o.LLMAPI):
 		return fmt.Errorf("consumer: LLMAPI must be %q or %q, got %q", ollama.APIOllama, ollama.APIOpenAI, o.LLMAPI)
 	case o.BrainMode != "" && o.BrainMode != BrainCentral && o.BrainMode != BrainLocal:

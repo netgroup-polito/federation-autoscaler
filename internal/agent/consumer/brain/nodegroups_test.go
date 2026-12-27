@@ -277,3 +277,17 @@ func TestStandardPolicyPrefersTheRegionWithHigherLevels(t *testing.T) {
 		t.Errorf("only one region is exposed under Standard; the medium one must be masked: %+v", views["r-medium"])
 	}
 }
+
+// What only a person or an AI reads reaches the view; an offer with exact
+// amounts is still not decided by its region.
+func TestNodeGroupsCarryTheOfferTexts(t *testing.T) {
+	o := siteOffer("p1", "default", 4, 8)
+	o.Provider, o.SLA, o.Currency = "Telco A", "gold", "EUR"
+	o.CapacityLevels = map[corev1.ResourceName]string{corev1.ResourceCPU: catalog.CapacityHigh}
+	o.Extra = map[string]any{"other-1": "Daily backups"}
+	v := viewsByProvider(NodeGroups(Input{Offers: []catalog.Offer{o}}))["p1"]
+	if v.Offer == nil || v.Offer.Provider != "Telco A" || v.Offer.SLA != "gold" || v.Offer.Currency != "EUR" ||
+		len(v.Offer.Other) != 1 || v.Offer.CapacityLevels[corev1.ResourceCPU] != catalog.CapacityHigh || v.RegionDecides() {
+		t.Errorf("view offer = %+v, region decides %v", v.Offer, v.RegionDecides())
+	}
+}

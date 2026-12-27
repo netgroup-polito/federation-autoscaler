@@ -22,7 +22,9 @@ limitations under the License.
 package offerterms
 
 import (
+	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"sigs.k8s.io/yaml"
@@ -58,6 +60,84 @@ type Terms struct {
 	ExpectedLatencyMs *float64 `json:"expectedLatencyMs,omitempty"`
 	// ValiditySeconds is how long a booking is guaranteed.
 	ValiditySeconds int `json:"validitySeconds,omitempty"`
+	// Other is what the provider says beyond the fields, one text per piece.
+	Other []string `json:"other,omitempty"`
+}
+
+// otherKey names the pieces of Terms.Other in a catalog offer's extras:
+// "other-1", "other-2", and so on, one short text each.
+const otherKey = "other-"
+
+// Limits of the texts in an offer's extras.
+const (
+	maxExtras     = 20  // extras of one offer
+	maxExtraRunes = 256 // characters of one extra
+)
+
+// ExtraFromOther turns the pieces into catalog extras; nil when there are none.
+func ExtraFromOther(pieces []string) map[string]any {
+	extra := map[string]any{}
+	for _, p := range pieces {
+		p = strings.TrimSpace(p)
+		if p == "" || len(extra) == maxExtras {
+			continue
+		}
+		if r := []rune(p); len(r) > maxExtraRunes {
+			p = string(r[:maxExtraRunes])
+		}
+		extra[otherKey+strconv.Itoa(len(extra)+1)] = p
+	}
+	if len(extra) == 0 {
+		return nil
+	}
+	return extra
+}
+
+// OtherFromExtra reads an offer's extras as texts: the pieces of Terms.Other
+// first, in their order, then every other extra as "name=value", by name.
+// Lists and nested objects are ignored.
+func OtherFromExtra(extra map[string]any) []string {
+	type piece struct {
+		order int
+		name  string
+		text  string
+	}
+	pieces := make([]piece, 0, len(extra))
+	for name, value := range extra {
+		var text string
+		switch v := value.(type) {
+		case string:
+			text = strings.TrimSpace(v)
+		case bool:
+			text = strconv.FormatBool(v)
+		case float64:
+			text = strconv.FormatFloat(v, 'f', -1, 64)
+		case int:
+			text = strconv.Itoa(v)
+		}
+		if text == "" {
+			continue
+		}
+		p := piece{order: maxExtras + 1, name: name, text: name + "=" + text}
+		if rest, ok := strings.CutPrefix(name, otherKey); ok {
+			if n, err := strconv.Atoi(rest); err == nil && n >= 1 && n <= maxExtras {
+				p.order, p.text = n, text
+			}
+		}
+		pieces = append(pieces, p)
+	}
+	slices.SortFunc(pieces, func(a, b piece) int {
+		return cmp.Or(cmp.Compare(a.order, b.order), cmp.Compare(a.name, b.name))
+	})
+	if len(pieces) == 0 {
+		return nil
+	}
+	pieces = pieces[:min(len(pieces), maxExtras)]
+	out := make([]string, 0, len(pieces))
+	for _, p := range pieces {
+		out = append(out, p.text)
+	}
+	return out
 }
 
 // Parse reads offer.yaml. Empty data gives empty terms.

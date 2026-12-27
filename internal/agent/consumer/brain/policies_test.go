@@ -245,6 +245,10 @@ func TestBrainMatchesBroker(t *testing.T) {
 			Advertisements: advs, Consumer: entry, InFlight: inflight,
 		})
 		fromBrain.ServedAt, fromBroker.ServedAt = metav1.Time{}, metav1.Time{}
+		// The Broker never sees the offer's texts, and they decide nothing here.
+		for i := range fromBrain.NodeGroups {
+			fromBrain.NodeGroups[i].Offer = nil
+		}
 		if !reflect.DeepEqual(fromBrain, fromBroker) {
 			t.Errorf("policy %q: brain and broker differ\nbrain:  %+v\nbroker: %+v", strategy, fromBrain, fromBroker)
 		}

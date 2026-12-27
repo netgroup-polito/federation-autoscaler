@@ -144,7 +144,9 @@ type Options struct {
 	// AIJob is what the AI does for a plain-language request: ollama.JobRank
 	// (the default when empty: the model ranks the providers) or
 	// ollama.JobFields (the model only turns the text into fields and the
-	// providers are filtered and ranked in code, see ollama.RankByIntent).
+	// providers are filtered and ranked in code, see ollama.RankByIntent) or
+	// ollama.JobTrained (a model trained for this project chooses, see
+	// ollama.ChooseOffers).
 	AIJob string
 
 	// Brain, when set, makes the placement decision locally (local mode):
@@ -170,8 +172,8 @@ type Server struct {
 	srv      *http.Server
 
 	// aiMutex guards aiCache and lastSel. aiCache holds one ranking per
-	// plain-language request text (the ConsumerPolicy's, or a ResourceRequest's
-	// own), so requests with different texts never share a decision.
+	// plain-language request (see decisionKey), the ConsumerPolicy's or a
+	// ResourceRequest's own, so different requests never share a decision.
 	aiMutex  sync.Mutex
 	aiCache  map[string]*aiDecision
 	lastSel  *brokerapi.ConsumerChoiceReport
@@ -194,7 +196,8 @@ func New(opts Options) (*Server, error) {
 	case opts.LocalClient == nil:
 		return nil, errors.New("localapi: LocalClient is required")
 	case !ollama.ValidJob(opts.AIJob):
-		return nil, fmt.Errorf("localapi: AIJob must be %q or %q, got %q", ollama.JobRank, ollama.JobFields, opts.AIJob)
+		return nil, fmt.Errorf("localapi: AIJob must be %q, %q or %q, got %q",
+			ollama.JobRank, ollama.JobFields, ollama.JobTrained, opts.AIJob)
 	}
 	logger := opts.Logger
 	if logger.GetSink() == nil {
@@ -334,6 +337,7 @@ const maxAICacheEntries = 32
 // aiDecision is one cached ranking for one request text.
 type aiDecision struct {
 	ranked  []string
+	noMatch string // why nothing is ranked, when the request was understood
 	at      time.Time
 	source  string
 	running bool
@@ -378,15 +382,17 @@ func (s *Server) serveConsumerChoice(
 		return
 	}
 
+	key := s.decisionKey(prompt, need, bound)
 	s.aiMutex.Lock()
 	if s.aiCache == nil {
 		s.aiCache = map[string]*aiDecision{}
 	}
-	d := s.aiCache[prompt]
+	d := s.aiCache[key]
 	// A finished decision is reused for aiCacheTTL, even an empty one (no
 	// provider could be ranked): re-asking every poll would loop.
 	if d != nil && !d.running && !d.at.IsZero() && time.Since(d.at) < aiCacheTTL {
 		ranked := d.ranked
+		resp.NoMatch = d.noMatch
 		if perRequest && s.lastSel != nil && s.lastSel.Prompt == prompt {
 			s.lastSel.Requested = requestedSize(need, bound)
 		}
@@ -397,7 +403,7 @@ func (s *Server) serveConsumerChoice(
 	}
 	if d == nil {
 		d = &aiDecision{}
-		s.aiCache[prompt] = d
+		s.aiCache[key] = d
 		s.pruneAICacheLocked()
 		// A new ConsumerPolicy text: the dashboard must not keep showing the
 		// previous text's ranking while the new one is being made.
@@ -436,7 +442,11 @@ func (s *Server) runSelection(
 ) {
 	// Longer than the client's own timeout, so the configured --ollama-timeout
 	// is what bounds the call, never this context.
-	ctx, cancel := context.WithTimeout(context.Background(), client.Timeout()+30*time.Second)
+	limit := client.Timeout() + 30*time.Second
+	if s.job() == ollama.JobTrained {
+		limit *= 4 // many offers are asked in several questions
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 
 	s.log.V(1).Info("AI selection background task started", "prompt", prompt, "perRequest", perRequest, "job", s.job())
@@ -449,7 +459,25 @@ func (s *Server) runSelection(
 		ranked     []string
 		understood string
 	)
-	if s.job() == ollama.JobFields {
+	switch s.job() {
+	case ollama.JobTrained:
+		// The AI chooses among the offers that can hold the request. The
+		// ranking is not completed with the other providers: the ones it
+		// leaves out do not meet the request, so an empty ranking waits.
+		if len(rtts) > 0 {
+			client = client.WithMeasuredLatencies(rtts)
+		}
+		known := ollama.KnownPlaces(groups)
+		allowed := ollama.WithoutPlaces(groups, ollama.ParseIntent(prompt, known).Exclude)
+		trace, aiErr = client.ChooseOffers(ctx, prompt, allowed, need)
+		source, ranked, understood = SelectionSourceAI, trace.Ranked, trace.Reason
+		if aiErr != nil {
+			source = SelectionSourceFallback
+			in := ollama.ReadIntent(ctx, client, prompt, known, trace.ErrorKind)
+			ranked = ollama.RankByIntent(allowed, in, rtts, s.consumerLocation())
+			understood = in.String()
+		}
+	case ollama.JobFields:
 		// The AI only translates the text; the providers are filtered and
 		// ranked in code. The ranking is not completed with the other
 		// providers: a place, an exclusion or "renewable only" is a must, so
@@ -463,13 +491,9 @@ func (s *Server) runSelection(
 		if res.Source != ollama.AmountSourceAI {
 			source = SelectionSourceFallback
 		}
-		var loc *ollama.Location
-		if s.location != nil {
-			loc = s.location()
-		}
-		ranked = ollama.RankByIntent(groups, res.Intent, rtts, loc)
+		ranked = ollama.RankByIntent(groups, res.Intent, rtts, s.consumerLocation())
 		understood = res.Intent.String()
-	} else {
+	default:
 		if len(rtts) > 0 {
 			client = client.WithMeasuredLatencies(rtts)
 		}
@@ -493,13 +517,18 @@ func (s *Server) runSelection(
 	}
 	now := time.Now()
 
+	key := s.decisionKey(prompt, need, bound)
 	s.aiMutex.Lock()
-	d := s.aiCache[prompt]
+	d := s.aiCache[key]
 	if d == nil { // pruned while the model was answering
 		d = &aiDecision{}
-		s.aiCache[prompt] = d
+		s.aiCache[key] = d
 	}
 	d.ranked, d.at, d.source, d.running = ranked, now, source, false
+	d.noMatch = ""
+	if len(ranked) == 0 && s.job() != ollama.JobRank {
+		d.noMatch = noMatchMessage(understood)
+	}
 	s.lastSel = &brokerapi.ConsumerChoiceReport{
 		Prompt:     prompt,
 		Ranked:     append([]string(nil), ranked...),
@@ -532,12 +561,45 @@ func (s *Server) runSelection(
 		"durationMs", trace.Duration().Milliseconds())
 }
 
+// maxNoMatchRunes keeps the AI's reason short in a request's status.
+const maxNoMatchRunes = 300
+
+// noMatchMessage tells the user that no offer meets the request, and why.
+func noMatchMessage(why string) string {
+	r := []rune(strings.TrimSpace(why))
+	switch {
+	case len(r) == 0:
+		return "no offer meets the request yet"
+	case len(r) > maxNoMatchRunes:
+		r = append(r[:maxNoMatchRunes], '…')
+	}
+	return "no offer meets the request yet (" + string(r) + ")"
+}
+
 // job is the AI's job for plain-language requests (JobRank when unset).
 func (s *Server) job() string {
-	if s.aiJob == ollama.JobFields {
-		return ollama.JobFields
+	if s.aiJob == "" {
+		return ollama.JobRank
 	}
-	return ollama.JobRank
+	return s.aiJob
+}
+
+// decisionKey is what a cached ranking belongs to: the request's text and,
+// for a trained model, also its size and limit, since the model only sees the
+// offers that can hold the request, with its price.
+func (s *Server) decisionKey(prompt string, need corev1.ResourceList, bound *autoscalingv1alpha1.LatencyBound) string {
+	if s.job() != ollama.JobTrained {
+		return prompt
+	}
+	return prompt + "\x00" + requestedSize(need, bound)
+}
+
+// consumerLocation is where this consumer is, nil while unknown.
+func (s *Server) consumerLocation() *ollama.Location {
+	if s.location == nil {
+		return nil
+	}
+	return s.location()
 }
 
 // requestedSize renders a request's size and latency limit for the

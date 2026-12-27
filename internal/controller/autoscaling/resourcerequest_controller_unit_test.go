@@ -46,6 +46,7 @@ type fakeReservationClient struct {
 	nodeGroups       []brokerapi.NodeGroupView
 	appliedPlacement autoscalingv1alpha1.PlacementStrategy
 	waiting          string
+	noMatch          string
 	getErr           error
 	postErr          error
 	deleteErr        error
@@ -65,7 +66,7 @@ func (f *fakeReservationClient) GetNodeGroups(context.Context) (*brokerapi.NodeG
 	if f.getErr != nil {
 		return nil, f.getErr
 	}
-	return &brokerapi.NodeGroupListResponse{NodeGroups: f.nodeGroups, AppliedPlacement: f.appliedPlacement, Waiting: f.waiting}, nil
+	return &brokerapi.NodeGroupListResponse{NodeGroups: f.nodeGroups, AppliedPlacement: f.appliedPlacement, Waiting: f.waiting, NoMatch: f.noMatch}, nil
 }
 
 func (f *fakeReservationClient) PostReservation(_ context.Context, id string, req *brokerapi.ReservationRequest) (*brokerapi.ReservationResponse, error) {
@@ -1137,6 +1138,27 @@ func TestResourceRequestWaitingWhileTheAIChooses(t *testing.T) {
 	}
 	if rr.Status.Phase != autoscalingv1alpha1.ResourceRequestPending || rr.Status.Message != brokerapi.WaitingAIChoosing {
 		t.Errorf("status = %q %q, want Pending with %q", rr.Status.Phase, rr.Status.Message, brokerapi.WaitingAIChoosing)
+	}
+}
+
+// When no offer meets the request, the status gives the AI's reason instead
+// of blaming the capacity.
+func TestResourceRequestPendingSaysWhyNoOfferFits(t *testing.T) {
+	ctx := context.Background()
+	rr := cpuRequest("picky", "picky1", "2")
+	agent := &fakeReservationClient{noMatch: "no offer meets the request yet (Daily backup: none.)"}
+	r, cl := newReconcileFixture(t, agent, rr)
+	key := types.NamespacedName{Namespace: "default", Name: "picky"}
+	for range 2 { // finalizer, then the decision
+		if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cl.Get(ctx, key, rr); err != nil {
+		t.Fatal(err)
+	}
+	if rr.Status.Phase != autoscalingv1alpha1.ResourceRequestPending || rr.Status.Message != agent.noMatch {
+		t.Errorf("status = %q %q, want Pending with %q", rr.Status.Phase, rr.Status.Message, agent.noMatch)
 	}
 }
 

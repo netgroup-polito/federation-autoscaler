@@ -21,7 +21,7 @@
 #                  [--namespace <ns>] [--public-endpoint <ip|host>]
 #                  [--mock-geo-url <url>]
 #                  [--ollama-url <url>] [--ollama-model <name>] [--ollama-timeout <dur>]
-#                  [--llm-api <ollama|openai>] [--ai-job <rank|fields>]
+#                  [--llm-api <ollama|openai>] [--ai-job <rank|fields|trained>]
 #                  [--kubeai [--ai-model <name>] [--ai-cpus <n>] [--ai-memory <qty>]
 #                   [--ai-engine auto|ollama|vllm] [--ai-gpus <n>] [--ai-replicas MIN[:MAX]]]
 #                  [--pod-cidr <cidr>] [--service-cidr <cidr>]
@@ -48,7 +48,8 @@
 #                  vLLM or KubeAI), whose URL may end in /v1; "ollama" for
 #                  Ollama's own API. --ai-job (default fields): the AI only reads
 #                  the request into fields and the agent ranks the providers in
-#                  code; "rank" makes the AI rank them itself.
+#                  code; "rank" makes the AI rank them itself; "trained" is for
+#                  the consumer model fine-tuned for this project.
 #   --kubeai       Run the AI on this cluster with KubeAI (kubeai-up.sh) and point
 #                  the agent at it; replaces --ollama-url/--ollama-model. Sizing:
 #                  --ai-model (Ollama model, default phi4-mini:3.8b), --ai-cpus and

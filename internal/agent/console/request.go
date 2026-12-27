@@ -68,6 +68,9 @@ const (
 
 	// onDemandWorkload is the Deployment the On demand mode applies.
 	onDemandWorkload = "federation-request"
+
+	// noPreference is how an Intent without any wish reads.
+	noPreference = "no preference"
 	// podShareOfNode is how much of one node each on-demand pod requests:
 	// more than half, so exactly one pod fits per borrowed node.
 	podShareOfNode = 0.6
@@ -216,7 +219,19 @@ func (s *Server) sendRequest(ctx context.Context, body requestBody) (*requestVie
 	// Reserve now: a request asking for several places becomes one request
 	// per place. The amount fields describe one request, so with them filled
 	// the text is never split.
-	if body.Mode == RequestModeReserve && !formAmount(body) {
+	var read *ollama.RequestPart
+	if s.ollama.Trained() {
+		parts, status, err := s.readTrained(ctx, text)
+		if err != nil {
+			return nil, status, err
+		}
+		if len(parts) > 1 && body.Mode == RequestModeReserve && !formAmount(body) {
+			return s.sendSplit(ctx, text, parts)
+		}
+		if len(parts) == 1 {
+			read = &parts[0]
+		}
+	} else if body.Mode == RequestModeReserve && !formAmount(body) {
 		uctx, cancel := context.WithTimeout(ctx, understandTimeout)
 		split := ollama.UnderstandSplit(uctx, s.ollama, text)
 		cancel()
@@ -224,11 +239,15 @@ func (s *Server) sendRequest(ctx context.Context, body requestBody) (*requestVie
 			s.log.Info("AI could not split the request; kept whole", "err", split.AIError)
 		}
 		if len(split.Parts) > 1 {
-			return s.sendSplit(ctx, text, split.Parts)
+			parts := make([]ollama.RequestPart, len(split.Parts))
+			for i, part := range split.Parts {
+				parts[i].Text = part
+			}
+			return s.sendSplit(ctx, text, parts)
 		}
 	}
 
-	p, err := s.prepare(ctx, text, body)
+	p, err := s.prepare(ctx, text, body, read)
 	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
@@ -262,10 +281,29 @@ type prepared struct {
 	annos      map[string]string
 }
 
+// readTrained reads the whole request with the trained model, once: its
+// amounts, limits and preferences, split by place. No parts means the model
+// was not used, and the request is read with fixed patterns.
+func (s *Server) readTrained(ctx context.Context, text string) ([]ollama.RequestPart, int, error) {
+	uctx, cancel := context.WithTimeout(ctx, understandTimeout)
+	defer cancel()
+	res, err := ollama.UnderstandRequest(uctx, s.ollama, text)
+	if err != nil {
+		s.log.Info("request refused", "text", text, "reason", res.AIError)
+		return nil, http.StatusBadRequest, err
+	}
+	if res.Source != ollama.AmountSourceAI {
+		s.log.Info("AI could not read the request; read with fixed patterns instead", "err", res.AIError)
+		return nil, 0, nil
+	}
+	return res.Parts, 0, nil
+}
+
 // prepare reads the amount and latency limit from text (and the panel's
-// amount fields), sizes it into nodes and builds its annotations.
-func (s *Server) prepare(ctx context.Context, text string, body requestBody) (*prepared, error) {
-	amount, source, err := s.understandAmount(ctx, text, body)
+// amount fields), sizes it into nodes and builds its annotations. read is the
+// text as the trained model already read it, nil otherwise.
+func (s *Server) prepare(ctx context.Context, text string, body requestBody, read *ollama.RequestPart) (*prepared, error) {
+	amount, source, err := s.understandAmount(ctx, text, body, read)
 	if err != nil {
 		return nil, err
 	}
@@ -282,6 +320,11 @@ func (s *Server) prepare(ctx context.Context, text string, body requestBody) (*p
 		p.understood = "1 node (no amount stated)"
 		if amount.MaxLatencyMs > 0 {
 			p.understood += fmt.Sprintf(", max %d ms", amount.MaxLatencyMs)
+		}
+	}
+	if read != nil {
+		if wishes := read.Intent.String(); wishes != noPreference {
+			p.understood += "; " + wishes
 		}
 	}
 	p.annos = map[string]string{
@@ -323,12 +366,16 @@ func formAmount(body requestBody) bool {
 // place, linked by one group. Every part is understood and sized first, so a
 // part that cannot be placed rejects the whole request before anything is
 // created; if creating a part fails, the parts already created are removed.
-func (s *Server) sendSplit(ctx context.Context, text string, parts []string) (*requestView, int, error) {
+func (s *Server) sendSplit(ctx context.Context, text string, parts []ollama.RequestPart) (*requestView, int, error) {
 	preps := make([]*prepared, len(parts))
 	for i, part := range parts {
-		p, err := s.prepare(ctx, part, requestBody{})
+		var read *ollama.RequestPart
+		if s.ollama.Trained() {
+			read = &parts[i]
+		}
+		p, err := s.prepare(ctx, part.Text, requestBody{}, read)
 		if err != nil {
-			return nil, http.StatusBadRequest, fmt.Errorf("part %q: %w", part, err)
+			return nil, http.StatusBadRequest, fmt.Errorf("part %q: %w", part.Text, err)
 		}
 		preps[i] = p
 	}
@@ -338,7 +385,7 @@ func (s *Server) sendSplit(ctx context.Context, text string, parts []string) (*r
 	for i, p := range preps {
 		p.annos[annoGroupText] = text
 		p.annos[annoPart] = fmt.Sprintf("%d/%d", i+1, len(parts))
-		name, err := s.createRequestReservation(ctx, parts[i], p.resources, p.bound, p.annos,
+		name, err := s.createRequestReservation(ctx, parts[i].Text, p.resources, p.bound, p.annos,
 			map[string]string{groupLabel: group})
 		if err != nil {
 			if _, rerr := s.releaseGroup(ctx, group); rerr != nil {
@@ -349,10 +396,10 @@ func (s *Server) sendSplit(ctx context.Context, text string, parts []string) (*r
 		created = append(created, name)
 	}
 
-	view := preps[0].view(created[0], parts[0], RequestModeReserve)
+	view := preps[0].view(created[0], parts[0].Text, RequestModeReserve)
 	view.Group, view.GroupText, view.Part, view.Parts = group, text, fmt.Sprintf("1/%d", len(parts)), len(parts)
 	s.log.Info("plain-language request split by place and sent",
-		"text", text, "parts", parts, "names", created, "group", group)
+		"text", text, "parts", len(parts), "names", created, "group", group)
 	return view, 0, nil
 }
 
@@ -378,10 +425,19 @@ func (s *Server) releaseGroup(ctx context.Context, group string) (int, error) {
 // understandAmount reads the amount from the text (AI, else fixed patterns)
 // and applies the panel's optional fields on top. source is "ai", "text",
 // "form" (a field was filled) or "default" (nothing stated anywhere).
-func (s *Server) understandAmount(ctx context.Context, text string, body requestBody) (ollama.Amount, string, error) {
-	uctx, cancel := context.WithTimeout(ctx, understandTimeout)
-	defer cancel()
-	res := ollama.UnderstandAmount(uctx, s.ollama, text)
+func (s *Server) understandAmount(ctx context.Context, text string, body requestBody, read *ollama.RequestPart) (ollama.Amount, string, error) {
+	var res ollama.AmountResult
+	switch {
+	case read != nil:
+		res = ollama.AmountResult{Amount: read.Amount, Source: ollama.AmountSourceAI}
+	case s.ollama.Trained():
+		// The trained model gave no usable reading: fixed patterns only.
+		res = ollama.UnderstandAmount(ctx, nil, text)
+	default:
+		uctx, cancel := context.WithTimeout(ctx, understandTimeout)
+		defer cancel()
+		res = ollama.UnderstandAmount(uctx, s.ollama, text)
+	}
 	amount, source := res.Amount, res.Source
 	if res.AIError != "" {
 		s.log.Info("AI could not read the amount; read from the text instead", "err", res.AIError)

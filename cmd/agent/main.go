@@ -229,10 +229,13 @@ func main() {
 			"(Ollama's own /api/generate). With \"openai\", --ollama-url may be a "+
 			"base ending in /v1. Ignored when --ollama-url is empty.")
 	flag.StringVar(&aiJob, "ai-job", ollama.JobFields,
-		"(consumer role only) What the AI does for a plain-language request: \"fields\" "+
+		"What the AI does for a plain-language request: \"fields\" "+
 			"(the model only turns the text into fields such as place, exclusions and "+
 			"preference, and the agent filters and ranks the providers in code; a smaller "+
-			"model is enough; the default) or \"rank\" (the model ranks the providers itself).")
+			"model is enough; the default), \"rank\" (the model ranks the providers itself) or "+
+			"\"trained\" (--ollama-model is one fine-tuned for this project: on a consumer it reads "+
+			"the request and chooses among the offers, on a provider it also keeps what fits no "+
+			"field of an offer). On a provider only \"trained\" makes a difference.")
 	flag.StringVar(&brainMode, "brain", consumer.BrainCentral,
 		"(consumer role only) Who makes the placement decision: \"central\" asks the "+
 			"Broker (default); \"local\" decides on this consumer from the catalog. "+
@@ -472,7 +475,7 @@ func main() {
 			BookingEndpoint:       brokerURL,
 			OfferLevelsOnly:       offerLevelsOnly(offerCapacity),
 			OfferFile:             offerFile,
-			AI:                    providerAI(ollamaURL, ollamaModel, llmAPI, ollamaTimeout),
+			AI:                    providerAI(ollamaURL, ollamaModel, llmAPI, aiJob, ollamaTimeout),
 		}); err != nil {
 			setupLog.Error(err, "failed to bootstrap provider role")
 			os.Exit(1)
@@ -592,9 +595,9 @@ func parseBookingEndpoints(raw string) (map[string]string, error) {
 
 // providerAI builds the provider console's AI client (the offer written in
 // plain words), or nil without --ollama-url.
-func providerAI(url, model, api string, timeout time.Duration) *ollama.Client {
+func providerAI(url, model, api, job string, timeout time.Duration) *ollama.Client {
 	if url == "" {
 		return nil
 	}
-	return ollama.NewWithOptions(url, model, ollama.Options{API: api, Timeout: timeout})
+	return ollama.NewWithOptions(url, model, ollama.Options{API: api, Timeout: timeout, Trained: job == ollama.JobTrained})
 }

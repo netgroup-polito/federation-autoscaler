@@ -195,5 +195,16 @@
   path: /spec/template/spec/containers/0/args/-
   value: --ollama-model=$(OLLAMA_MODEL)
 - op: add
+  path: /spec/template/spec/containers/0/env/-
+  value:
+    name: AI_JOB
+    valueFrom:
+      configMapKeyRef:
+        name: agent-config
+        key: aiJob
+- op: add
   path: /spec/template/spec/containers/0/args/-
   value: --llm-api=$(LLM_API)
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --ai-job=$(AI_JOB)

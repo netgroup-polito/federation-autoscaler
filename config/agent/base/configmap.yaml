@@ -46,7 +46,9 @@ data:
   llmApi: "openai"
   # What the AI does for a plain-language request: "fields" (the model only
   # turns the text into fields; the agent filters and ranks in code, the
-  # default) or "rank" (the model ranks the providers itself).
+  # default), "rank" (the model ranks the providers itself) or "trained"
+  # (ollamaModel is one fine-tuned for this project: the consumer's reads the
+  # request and chooses, the provider's splits an offer into fields and text).
   aiJob: "fields"
   # Who makes the placement decision (consumer-only): "central" asks the
   # Broker, "local" decides on this consumer from the Redis catalog at

@@ -55,13 +55,17 @@ type OfferSettings struct {
 	ExpectedLatencyMs *float64 `json:"expectedLatencyMs,omitempty"`
 	// GuaranteedHours is how long a booking is guaranteed, in hours.
 	GuaranteedHours *float64 `json:"guaranteedHours,omitempty"`
+	// Other is what the text says beyond the fields above, word for word.
+	// Only a trained model reads it: nil means it was not read, empty that
+	// the text says nothing else.
+	Other []string `json:"other,omitempty"`
 }
 
 // Empty reports whether nothing is set.
 func (s OfferSettings) Empty() bool {
 	return s.CPUPrice == nil && s.MemoryPrice == nil && s.GPUPrice == nil &&
 		s.Renewable == nil && s.CPUSharePercent == nil && s.MemorySharePercent == nil &&
-		s.Currency == nil && s.SLA == nil && s.ExpectedLatencyMs == nil && s.GuaranteedHours == nil
+		s.Currency == nil && s.SLA == nil && s.ExpectedLatencyMs == nil && s.GuaranteedHours == nil && len(s.Other) == 0
 }
 
 // String is a short reading, e.g. "CPU 0.02 EUR/h, memory share 50%".
@@ -99,6 +103,9 @@ func (s OfferSettings) String() string {
 	}
 	if s.GuaranteedHours != nil {
 		parts = append(parts, fmt.Sprintf("bookings guaranteed %s h", strconv.FormatFloat(*s.GuaranteedHours, 'f', -1, 64)))
+	}
+	if len(s.Other) > 0 {
+		parts = append(parts, "also: "+strings.Join(s.Other, "; "))
 	}
 	if len(parts) == 0 {
 		return "nothing understood"
@@ -378,7 +385,11 @@ type OfferResult struct {
 func UnderstandOffer(ctx context.Context, c *Client, text string) OfferResult {
 	var res OfferResult
 	if c != nil {
-		trace, s, err := c.ExtractOffer(ctx, text)
+		extract := c.ExtractOffer
+		if c.Trained() {
+			extract = c.extractTrainedOffer
+		}
+		trace, s, err := extract(ctx, text)
 		res.Trace = trace
 		switch {
 		case err != nil:

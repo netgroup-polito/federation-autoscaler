@@ -337,6 +337,7 @@
           ["Memory to lend", p.memoryShare && (p.memoryShare + (/^\d+$/.test(p.memoryShare) ? "%" : ""))],
           ["Service level", p.sla], ["Expected latency", p.expectedLatencyMs && (p.expectedLatencyMs + " ms (estimate)")],
           ["Booking guaranteed", p.guaranteedHours && (p.guaranteedHours + " h")],
+          ["Also in the offer, as written", (p.other || []).join("; ")],
         ];
         for (const [k, v] of rows) {
           const tr = document.createElement("tr");

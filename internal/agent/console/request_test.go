@@ -415,3 +415,94 @@ func TestRequestNotSplit(t *testing.T) {
 		t.Errorf("without a model: view %+v, want one request", v)
 	}
 }
+
+// trainedConsoleAI is a trained model that gives the same answer every time.
+func trainedConsoleAI(t *testing.T, answer string, calls *int) *ollama.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		*calls++
+		_ = json.NewEncoder(w).Encode(map[string]any{"response": answer, "done": true})
+	}))
+	t.Cleanup(srv.Close)
+	return ollama.NewWithOptions(srv.URL, "m", ollama.Options{Trained: true})
+}
+
+// A trained model reads the whole request in one call: amounts, wishes and
+// the split by place.
+func TestRequestTrained(t *testing.T) {
+	calls := 0
+	fc, ts := requestServer(t, trainedConsoleAI(t, `{"requests":[`+
+		`{"text":"2 VMs in Turin, cheapest","nodes":2,"places":["Turin"],"prefer":"price"},`+
+		`{"text":"1 VM in Frankfurt","nodes":1,"places":["Frankfurt"]}]}`, &calls))
+	code, v := sendRequest(t, ts, map[string]string{
+		"action": "send", "text": "2 VMs in Turin, cheapest, and 1 VM in Frankfurt", "mode": RequestModeReserve,
+	})
+	wantStatus(t, code, http.StatusOK)
+	if v.Parts != 2 || v.Understood != "2 nodes; in Turin, prefer price" || v.Source != ollama.AmountSourceAI || calls != 1 {
+		t.Errorf("view %+v after %d calls, want 2 parts read in one call", v, calls)
+	}
+	texts := map[string]bool{}
+	for _, r := range panelRequests(t, fc) {
+		texts[r.Spec.UserPrompt] = true
+	}
+	if len(texts) != 2 || !texts["2 VMs in Turin, cheapest"] || !texts["1 VM in Frankfurt"] {
+		t.Errorf("request texts %v", texts)
+	}
+
+	// Too large: told, and nothing is booked.
+	calls = 0
+	fc, ts = requestServer(t, trainedConsoleAI(t, `{"requests":[{"nodes":40}]}`, &calls))
+	code, _ = sendRequest(t, ts, map[string]string{"action": "send", "text": "40 VMs", "mode": RequestModeReserve})
+	wantStatus(t, code, http.StatusBadRequest)
+	if n := len(panelRequests(t, fc)); n != 0 {
+		t.Errorf("%d requests created, want none", n)
+	}
+
+	// Without a usable answer the text is read with fixed patterns.
+	calls = 0
+	_, ts = requestServer(t, trainedConsoleAI(t, "no idea", &calls))
+	code, v = sendRequest(t, ts, map[string]string{"action": "send", "text": "3 VMs", "mode": RequestModeReserve})
+	wantStatus(t, code, http.StatusOK)
+	if v.Nodes != 3 || v.Source != ollama.AmountSourceText || calls != 1 {
+		t.Errorf("view %+v after %d calls, want 3 nodes from the text", v, calls)
+	}
+}
+
+// What fits no field is shown, stored as written on approval, and gone once
+// an approved offer no longer says it.
+func TestOfferTrainedKeepsTheRest(t *testing.T) {
+	calls := 0
+	answer := `{"sla":"gold","other":["Daily backups","We speak Italian"]}`
+	fc := clientfake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		_ = json.NewEncoder(w).Encode(map[string]any{"response": answer, "done": true})
+	}))
+	t.Cleanup(srv.Close)
+	s, err := New(Options{
+		Role: RoleProvider, BindAddress: ":0", LocalClient: fc, Namespace: testNS, ClusterID: testClusterID,
+		Ollama: ollama.NewWithOptions(srv.URL, "m", ollama.Options{Trained: true}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	other := func() string {
+		return strings.Join(s.readOfferTerms(context.Background()).Other, "|")
+	}
+
+	wantStatus(t, post(t, ts, "/api/offer-text", `{"text":"Gold SLA. Daily backups. We speak Italian."}`), http.StatusOK)
+	if got := other(); got != "" {
+		t.Fatalf("a preview stored %q", got)
+	}
+	wantStatus(t, post(t, ts, "/api/offer-text", `{"text":"Gold SLA. Daily backups. We speak Italian.","apply":true}`), http.StatusOK)
+	if got := other(); got != "Daily backups|We speak Italian" {
+		t.Errorf("stored %q", got)
+	}
+	answer = `{"sla":"silver"}`
+	wantStatus(t, post(t, ts, "/api/offer-text", `{"text":"Silver SLA.","apply":true}`), http.StatusOK)
+	if got := other(); got != "" {
+		t.Errorf("an old promise stayed: %q", got)
+	}
+}
