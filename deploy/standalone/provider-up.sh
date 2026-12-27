@@ -20,6 +20,11 @@
 #                  [--pod-cidr <cidr>] [--service-cidr <cidr>]
 #                  [--liqo-provider <k3s|kubeadm|…>] [--skip-liqo]
 #                  [--liqo-cluster-id <id>]
+#                  [--ollama-url <url>] [--ollama-model <name>]
+#                  [--llm-api <ollama|openai>] [--ai-job <fields|trained>]
+#                  [--kubeai [--ai-model <name>] [--ai-cpus <n>] [--ai-memory <qty>]
+#                   [--ai-engine auto|ollama|vllm] [--ai-gpus <n>] [--ai-replicas MIN[:MAX]]
+#                   [--ai-model-image <image>]]
 #
 #   --bundle       Join bundle from `central-up.sh join --cluster-id <id>`
 #                  (broker URL + federation CA + this cluster's client cert/key).
@@ -34,6 +39,16 @@
 #   --pod-cidr / --service-cidr  Passed to `liqoctl install`; MUST be globally
 #                  non-overlapping across the federation (Liqo network plane).
 #   --skip-liqo    Assume Liqo is already installed on this cluster.
+#   --ollama-url   Optional local AI for the console's offer panel, which reads an
+#                  offer written in plain words. Without it, fixed patterns read
+#                  the offer. --ollama-model (default phi4-mini:3.8b) and --llm-api
+#                  (default openai) as in consumer-up.sh. --ai-job trained is for
+#                  the provider model fine-tuned for this project.
+#   --kubeai       Run that AI on this cluster with KubeAI (kubeai-up.sh); replaces
+#                  --ollama-url/--ollama-model. The --ai-* options size it, see
+#                  kubeai-up.sh --help. Its CPU and memory are not taken off what
+#                  the provider lends: lower that in the console or in the
+#                  agent-capacity ConfigMap.
 #
 # Assumes: an already-running Kubernetes cluster reachable via KUBECONFIG. Any
 # missing CLI tools (kubectl, tar, liqoctl) are installed automatically — you
@@ -55,6 +70,12 @@ POD_CIDR=""
 SERVICE_CIDR=""
 LIQO_PROVIDER="k3s"
 SKIP_LIQO=""
+OLLAMA_URL=""
+OLLAMA_MODEL="phi4-mini:3.8b"
+LLM_API="openai"
+AI_JOB="fields"
+KUBEAI=""
+KUBEAI_ARGS=()
 
 usage() { awk 'NR>2{ if (/^#/) { sub(/^# ?/,""); print } else { exit } }' "$0"; exit "${1:-0}"; }
 
@@ -75,6 +96,18 @@ while [[ $# -gt 0 ]]; do
     --service-cidr)    SERVICE_CIDR="$2"; shift 2 ;;
     --liqo-provider)   LIQO_PROVIDER="$2"; shift 2 ;;
     --skip-liqo)       SKIP_LIQO=1; shift ;;
+    --ollama-url)      OLLAMA_URL="$2"; shift 2 ;;
+    --ollama-model)    OLLAMA_MODEL="$2"; shift 2 ;;
+    --llm-api)         LLM_API="$2"; shift 2 ;;
+    --ai-job)          AI_JOB="$2"; shift 2 ;;
+    --kubeai)          KUBEAI=1; shift ;;
+    --ai-model)        KUBEAI_ARGS+=(--model "$2"); shift 2 ;;
+    --ai-cpus)         KUBEAI_ARGS+=(--cpus "$2"); shift 2 ;;
+    --ai-memory)       KUBEAI_ARGS+=(--memory "$2"); shift 2 ;;
+    --ai-engine)       KUBEAI_ARGS+=(--engine "$2"); shift 2 ;;
+    --ai-gpus)         KUBEAI_ARGS+=(--gpus "$2"); shift 2 ;;
+    --ai-replicas)     KUBEAI_ARGS+=(--replicas "$2"); shift 2 ;;
+    --ai-model-image)       KUBEAI_ARGS+=(--model-image "$2"); shift 2 ;;
     -h|--help)         usage 0 ;;
     *)                 die "unknown argument: $1 (see --help)" ;;
   esac
@@ -132,11 +165,22 @@ apply_tls_secret "agent-client-cert" "$work/client.crt" "$work/client.key" "$wor
 log "Applying provider agent overlay"
 apply_overlay "${FA_REPO_ROOT}/config/standalone/agent-provider" "agent"
 
+# 4b. Optionally, the AI on this cluster (KubeAI): it replaces --ollama-url.
+if [[ -n "$KUBEAI" ]]; then
+  log "Installing the AI on this cluster with KubeAI"
+  ai_out="$("${FA_REPO_ROOT}/deploy/standalone/kubeai-up.sh" "${KUBEAI_ARGS[@]}" | tee /dev/stderr)"
+  OLLAMA_URL="$(sed -n 's/^AI_URL=//p' <<<"$ai_out")"
+  OLLAMA_MODEL="$(sed -n 's/^AI_MODEL=//p' <<<"$ai_out")"
+  LLM_API="openai"
+  [[ -n "$OLLAMA_URL" && -n "$OLLAMA_MODEL" ]] || die "kubeai-up.sh did not report the AI address"
+fi
+
 # 5. Point the agent at the broker + mocks, then restart to pick up the config.
 log "Configuring agent-config (broker + mock URLs)"
 kubectl -n "$NAMESPACE" patch configmap agent-config --type merge -p \
-  "$(printf '{"data":{"clusterId":"%s","liqoClusterId":"%s","brokerUrl":"%s","mockEcoUrl":"%s","mockGeoUrl":"%s"%s}}' \
+  "$(printf '{"data":{"clusterId":"%s","liqoClusterId":"%s","brokerUrl":"%s","mockEcoUrl":"%s","mockGeoUrl":"%s","ollamaUrl":"%s","ollamaModel":"%s","llmApi":"%s","aiJob":"%s"%s}}' \
       "$CLUSTER_ID" "$LIQO_CLUSTER_ID" "$BROKER_URL" "$MOCK_ECO_URL" "$MOCK_GEO_URL" \
+      "$OLLAMA_URL" "$OLLAMA_MODEL" "$LLM_API" "$AI_JOB" \
       "${ECO_CACHE_TTL:+,\"ecoCacheTtl\":\"$ECO_CACHE_TTL\"}")" >/dev/null
 kubectl -n "$NAMESPACE" rollout restart deploy/agent
 kubectl -n "$NAMESPACE" rollout status deploy/agent --timeout=300s

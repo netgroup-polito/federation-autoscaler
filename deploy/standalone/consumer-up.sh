@@ -23,7 +23,8 @@
 #                  [--ollama-url <url>] [--ollama-model <name>] [--ollama-timeout <dur>]
 #                  [--llm-api <ollama|openai>] [--ai-job <rank|fields|trained>]
 #                  [--kubeai [--ai-model <name>] [--ai-cpus <n>] [--ai-memory <qty>]
-#                   [--ai-engine auto|ollama|vllm] [--ai-gpus <n>] [--ai-replicas MIN[:MAX]]]
+#                   [--ai-engine auto|ollama|vllm] [--ai-gpus <n>] [--ai-replicas MIN[:MAX]]
+#                   [--ai-model-image <image>]]
 #                  [--pod-cidr <cidr>] [--service-cidr <cidr>]
 #                  [--liqo-provider <k3s|kubeadm|…>] [--skip-liqo]
 #                  [--liqo-cluster-id <id>] [--external-liqo-peer <provider-liqo-id>]
@@ -55,7 +56,8 @@
 #                  --ai-model (Ollama model, default phi4-mini:3.8b), --ai-cpus and
 #                  --ai-memory per copy (default 2 and 4Gi), --ai-engine (auto: vLLM
 #                  with a GPU, else Ollama), --ai-gpus per copy with vLLM (default
-#                  1), --ai-replicas MIN[:MAX] (default 1). See kubeai-up.sh --help.
+#                  1), --ai-replicas MIN[:MAX] (default 1), --ai-model-image
+#                  for an image that already contains the model. See kubeai-up.sh --help.
 #   --pod-cidr / --service-cidr  Passed to `liqoctl install`; MUST be globally
 #                  non-overlapping across the federation.
 #   --scale-down-unneeded-time  CA scale-down window (default 5m; use ~1m for a
@@ -130,6 +132,7 @@ while [[ $# -gt 0 ]]; do
     --ai-engine)                 KUBEAI_ARGS+=(--engine "$2"); shift 2 ;;
     --ai-gpus)                   KUBEAI_ARGS+=(--gpus "$2"); shift 2 ;;
     --ai-replicas)               KUBEAI_ARGS+=(--replicas "$2"); shift 2 ;;
+    --ai-model-image)            KUBEAI_ARGS+=(--model-image "$2"); shift 2 ;;
     --pod-cidr)                  POD_CIDR="$2"; shift 2 ;;
     --service-cidr)              SERVICE_CIDR="$2"; shift 2 ;;
     --liqo-provider)             LIQO_PROVIDER="$2"; shift 2 ;;

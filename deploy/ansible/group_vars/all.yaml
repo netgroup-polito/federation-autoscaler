@@ -64,7 +64,8 @@ fa_ai_job: "fields"
 # (fa_kubeai_engine auto | ollama | vllm). Chosen on the lab benchmark
 # (federation-tests/aibench, 20 Nov 2026): phi4-mini, 2.5 GB; a smaller
 # alternative is granite4.2:3b. KubeAI caches model files only for vLLM, so an
-# Ollama pod downloads its model when it starts.
+# Ollama pod downloads its model when it starts, unless fa_kubeai_model_image
+# is set. A model trained for this project (fa_ai_job "trained") needs 6Gi.
 fa_kubeai: false
 fa_kubeai_chart_version: "0.25.1"
 fa_kubeai_namespace: "kubeai"
@@ -72,7 +73,7 @@ fa_kubeai_model_name: "phi4-mini"
 fa_kubeai_ollama_model: "phi4-mini:3.8b"
 fa_kubeai_hf_model: "microsoft/Phi-4-mini-instruct"
 fa_kubeai_engine: "auto"
-fa_kubeai_ollama_image: "ollama/ollama:0.40.15"
+fa_kubeai_ollama_image: "ollama/ollama:0.40.25"
 # What each model copy reserves on CPU: fa_kubeai_cpus and fa_kubeai_memory,
 # set separately (the phi4-mini pod used about 4 GiB on the lab). One copy by default: a small consumer (the lab's
 # 4 vCPU, 8 GiB) has no room for a second one, and KubeAI also needs room for
@@ -83,6 +84,22 @@ fa_kubeai_memory: "4Gi"
 fa_kubeai_gpus: 1   # per copy, with vLLM only
 fa_kubeai_min_replicas: 1
 fa_kubeai_max_replicas: 1
+# Image that already contains fa_kubeai_ollama_model (deploy/ai-model), from any
+# registry, so a model pod downloads nothing when it starts. Empty: not used.
+fa_kubeai_model_image: ""
+
+# The provider's AI on its own cluster, the same way, for the console's offer
+# panel (it replaces fa_provider_ollama_url and fa_provider_ollama_model). The
+# CPU and memory it uses are not taken off what the provider lends: lower that
+# with the agent-capacity ConfigMap. Settings without a line here are shared
+# with the consumer's AI above.
+fa_provider_kubeai: false
+fa_provider_kubeai_model_name: "{{ fa_kubeai_model_name }}"
+fa_provider_kubeai_ollama_model: "{{ fa_kubeai_ollama_model }}"
+fa_provider_kubeai_model_image: "{{ fa_kubeai_model_image }}"
+fa_provider_kubeai_hf_model: "{{ fa_kubeai_hf_model }}"
+fa_provider_kubeai_cpus: "{{ fa_kubeai_cpus }}"
+fa_provider_kubeai_memory: "{{ fa_kubeai_memory }}"
 
 # Who makes each consumer's placement decision: "central" (the Broker, today's
 # behaviour) or "local" (the consumer's own brain, reading the Redis catalog at

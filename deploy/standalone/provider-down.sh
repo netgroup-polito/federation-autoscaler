@@ -27,6 +27,13 @@ done
 ensure_tools kubectl
 use_kubeconfig "$KUBECONFIG_FLAG"
 
+if command -v helm >/dev/null 2>&1 && helm status kubeai -n kubeai >/dev/null 2>&1; then
+  log "Uninstalling the AI (KubeAI and its model)"
+  kubectl -n kubeai delete models.kubeai.org --all --ignore-not-found >/dev/null 2>&1 || true
+  helm uninstall kubeai -n kubeai >/dev/null 2>&1 || true
+  kubectl delete namespace kubeai --ignore-not-found
+fi
+
 log "Deleting the provider agent overlay"
 kubectl delete -k "${FA_REPO_ROOT}/config/standalone/agent-provider" --ignore-not-found
 log "Deleting namespace ${NAMESPACE} (cascades agent-client-cert)"

@@ -68,6 +68,28 @@
   roles:
     - role: fa_kubeai
       when: fa_kubeai | bool
+      vars:
+        kubeai_name: "{{ fa_kubeai_model_name }}"
+        kubeai_ollama_model: "{{ fa_kubeai_ollama_model }}"
+        kubeai_model_image: "{{ fa_kubeai_model_image }}"
+        kubeai_hf_model: "{{ fa_kubeai_hf_model }}"
+        kubeai_cpus: "{{ fa_kubeai_cpus }}"
+        kubeai_memory: "{{ fa_kubeai_memory }}"
+
+- name: Local AI on each provider with KubeAI (only with fa_provider_kubeai)
+  hosts: providers
+  gather_facts: false
+  become: false
+  roles:
+    - role: fa_kubeai
+      when: fa_provider_kubeai | bool
+      vars:
+        kubeai_name: "{{ fa_provider_kubeai_model_name }}"
+        kubeai_ollama_model: "{{ fa_provider_kubeai_ollama_model }}"
+        kubeai_model_image: "{{ fa_provider_kubeai_model_image }}"
+        kubeai_hf_model: "{{ fa_provider_kubeai_hf_model }}"
+        kubeai_cpus: "{{ fa_provider_kubeai_cpus }}"
+        kubeai_memory: "{{ fa_provider_kubeai_memory }}"
 
 - name: Deploy consumer agent + grpc-server
   hosts: consumers
